@@ -44,7 +44,7 @@ if [ -z "${COWORK_START_ARGS+x}" ]; then COWORK_START_ARGS="--continue"; fi
 
 # tmux session name and sidebar width in columns.
 # COWORK_TABS_SESSION="${COWORK_TABS_SESSION:-cowork}"
-# COWORK_TABS_SIDEBAR_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-21}"
+# COWORK_TABS_SIDEBAR_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-22}"
 # COWORK_TABS_IDLE="${COWORK_TABS_IDLE:-5}"
 
 # Other CLIs, one line at a time:
