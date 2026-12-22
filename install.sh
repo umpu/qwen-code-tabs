@@ -21,6 +21,7 @@ command -v tmux >/dev/null 2>&1 || echo "warning: tmux not found — install it 
 mkdir -p "$LIB_DIR" "$BIN_DIR"
 install -m 0755 "$SRC/lib/cowork-tabs" "$LIB_DIR/cowork-tabs"
 install -m 0755 "$SRC/lib/cowork-sidebar" "$LIB_DIR/cowork-sidebar"
+install -m 0755 "$SRC/lib/cowork-pane" "$LIB_DIR/cowork-pane"
 install -m 0755 "$SRC/bin/cowork" "$BIN_DIR/cowork"
 install -m 0644 "$SRC/tmux/cowork-tabs.conf" "$LIB_DIR/cowork-tabs.conf"
 

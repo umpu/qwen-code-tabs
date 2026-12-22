@@ -63,7 +63,7 @@ attach() {
 # A tab is the agent pane on the right and the session list on the left.
 # resume=1 adds the resume arguments (first launch only, never for a new tab).
 new_tab() {
-  local dir=$1 resume=${2:-0} name agent_pane win arg sub skip
+  local dir=$1 resume=${2:-0} name agent_pane sidebar_pane win arg sub skip
   local -a agent_cmd=()
   # Drop resume arguments inherited through the environment, so they are added
   # exactly once and only when requested.
@@ -85,10 +85,14 @@ new_tab() {
       -- ${agent_cmd[@]+"${agent_cmd[@]}"})
   fi
   agent_pane=$(tmux list-panes -t "$win" -F '#{pane_id}' | head -1)
-  tmux split-window -hb -l "$SIDEBAR_WIDTH" -t "$agent_pane" -c "$dir" \
+  sidebar_pane=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$agent_pane" -c "$dir" \
     -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
-    -- "$SIDEBAR_CMD"
+    -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD")
+  # The list is display only: read nothing from the keyboard, never take the
+  # cursor, and stay out of the way of Alt+arrows.
+  tmux set-option -p -t "$sidebar_pane" @cowork_sidebar 1
   tmux select-pane -t "$agent_pane"
+  tmux select-pane -d -t "$sidebar_pane"
 }
 
 cmd="${1:-}"

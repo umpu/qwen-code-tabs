@@ -30,9 +30,12 @@ cowork info       # which CLI and flags are in use
 | --- | --- |
 | `Alt+1` … `Alt+9` | switch to a session tab |
 | `Alt+j` / `Alt+k` | next / previous tab |
-| `Alt+n` | new tab (fresh session) |
+| `Alt+n` | new tab in the current tab's directory (fresh session) |
 | `Alt+w` | close the current tab |
-| `Alt+arrows` | switch panes inside a tab |
+| `Alt+arrows` | switch panes inside a tab, never into the list |
+
+The list on the left is display only: it never takes the cursor, and nothing
+typed reaches it — neither with the mouse nor with `Alt+arrows`.
 
 <details>
 <summary>Configuration</summary>
