@@ -12,6 +12,8 @@ command -v tmux >/dev/null 2>&1 || exit 0
 BOLD=$'\033[1m'
 DIM=$'\033[2m'
 INV=$'\033[7m'
+RED=$'\033[31m'
+YEL=$'\033[33m'
 RESET=$'\033[0m'
 
 # The pane width is fixed: tmux scales panes proportionally when the window is
@@ -46,6 +48,27 @@ pane_path() {
   printf '%s\n' "$path"
 }
 
+# A tab asks for attention when its agent printed something while you were on
+# another tab. The last screen is kept in the window option @cowork_screen, and
+# @cowork_attention is raised on a change and dropped once the tab is selected
+# again. Echoes the current attention state.
+track() {
+  local wid=$1 active=$2 pane=$3 screen prev
+  screen=$(tmux capture-pane -p -t "$pane" 2>/dev/null | cksum | awk '{print $1"-"$2}')
+  if [ -n "$screen" ]; then
+    prev=$(tmux show-options -wqv -t "$wid" @cowork_screen 2>/dev/null)
+    if [ "$screen" != "$prev" ]; then
+      tmux set-option -wq -t "$wid" @cowork_screen "$screen"
+      [ "$active" = "1" ] || tmux set-option -wq -t "$wid" @cowork_attention 1
+    fi
+  fi
+  if [ "$active" = "1" ]; then
+    tmux set-option -wu -t "$wid" @cowork_attention 2>/dev/null
+    return 0
+  fi
+  tmux show-options -wqv -t "$wid" @cowork_attention 2>/dev/null
+}
+
 while :; do
   tmux has-session -t "=$SESSION" 2>/dev/null || exit 0
   keep_width
@@ -55,7 +78,9 @@ while :; do
   frame+="${DIM} Alt+1..9 — switch ${RESET}"$'\n'
   frame+="${DIM} Alt+j/k — next/prev${RESET}"$'\n'
   frame+="${DIM} Alt+n — new${RESET}"$'\n'
-  frame+="${DIM} Alt+w — close${RESET}"$'\n\n'
+  frame+="${DIM} Alt+w — close${RESET}"$'\n'
+  frame+="${DIM} ${YEL}●${DIM} new output${RESET}"$'\n'
+  frame+="${DIM} ${RED}✖${DIM} ended${RESET}"$'\n\n'
 
   while IFS=$'\t' read -r idx active name wid pane; do
     # The agent pane, not whichever pane happens to be active: the list pane's
@@ -68,10 +93,19 @@ while :; do
     if [ -n "$base" ] && [ "$base" != "$name" ]; then
       tmux rename-window -t "$wid" -- "$base" 2>/dev/null && name=$base
     fi
-    if [ "$active" = "1" ]; then
-      frame+="${INV} ${idx}  ${name} ${RESET}"$'\n'
+    dead=$(tmux display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null)
+    att=$(track "$wid" "$active" "$pane")
+    if [ "$dead" = "1" ]; then
+      mark="${RED}✖${RESET}"
+    elif [ "$att" = "1" ]; then
+      mark="${YEL}●${RESET}"
     else
-      frame+=" ${idx}  ${name}"$'\n'
+      mark=" "
+    fi
+    if [ "$active" = "1" ]; then
+      frame+="${mark}${INV} ${idx} ${name} ${RESET}"$'\n'
+    else
+      frame+="${mark} ${idx}  ${name}"$'\n'
     fi
     short="${path/#$HOME/~}"
     if [ "${#short}" -gt 15 ]; then short="…${short: -14}"; fi

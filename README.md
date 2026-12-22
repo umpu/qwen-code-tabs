@@ -39,7 +39,15 @@ Keys work in any layout: tmux sees the character, so with the Russian layout
 `Alt+w` do.
 
 The list on the left is display only: it never takes the cursor, and nothing
-typed reaches it — neither with the mouse nor with `Alt+arrows`.
+typed reaches it — neither with the mouse nor with `Alt+arrows`. It also shows
+what each tab is doing:
+
+| Mark | Meaning |
+| --- | --- |
+| `●` yellow | the agent printed something while you were on another tab |
+| `✖` red | the agent exited; the tab stays until `Alt+w` closes it |
+
+The mark clears as soon as you switch to that tab.
 
 <details>
 <summary>Configuration</summary>
