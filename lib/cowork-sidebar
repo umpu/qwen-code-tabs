@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# cowork-sidebar — the session list shown in the left pane of a cowork window.
+# Display only: switching is Alt+1..9, Alt+j/k or Ctrl+b n/p.
+set -uo pipefail
+
+SESSION="${COWORK_TABS_SESSION:-cowork}"
+TARGET_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-21}"
+IDLE="${COWORK_TABS_IDLE:-5}"
+SELF_PANE="${TMUX_PANE:-}"
+command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
+command -v tmux >/dev/null 2>&1 || exit 0
+
+BOLD=$'\033[1m'
+DIM=$'\033[2m'
+INV=$'\033[7m'
+RED=$'\033[31m'
+YEL=$'\033[33m'
+RESET=$'\033[0m'
+
+# The pane width is fixed: tmux scales panes proportionally when the window is
+# resized, so pull it back to the configured width.
+keep_width() {
+  [ -n "$SELF_PANE" ] || return 0
+  local w
+  w=$(tmux display-message -p -t "$SELF_PANE" '#{pane_width}' 2>/dev/null) || return 0
+  [ "$w" = "$TARGET_WIDTH" ] || tmux resize-pane -t "$SELF_PANE" -x "$TARGET_WIDTH" 2>/dev/null || true
+}
+
+# The directory an agent works in. Some CLIs are a wrapper that re-execs the
+# real program, and the directory change happens in that child: #{pane_current_path}
+# keeps reporting the wrapper's own directory. Follow the single-child chain down
+# and take the working directory from its deepest unambiguous process.
+process_path() {
+  local pid=$1 kids
+  while :; do
+    kids=$(pgrep -P "$pid" 2>/dev/null)
+    [ "$(printf '%s\n' "$kids" | grep -c .)" = "1" ] || break
+    pid=$kids
+  done
+  lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1
+}
+
+pane_path() {
+  local pane=$1 pid path
+  pid=$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)
+  [ -n "$pid" ] || { tmux display-message -p -t "$pane" '#{pane_current_path}'; return 0; }
+  path=$(process_path "$pid")
+  [ -n "$path" ] && [ -d "$path" ] || path=$(tmux display-message -p -t "$pane" '#{pane_current_path}')
+  printf '%s\n' "$path"
+}
+
+# A tab asks for attention when its agent finished its turn: it printed something
+# while you were on another tab and has been quiet ever since. The last screen,
+# the time of the last change and "output not seen yet" live in the window
+# options @cowork_screen, @cowork_changed and @cowork_dirty. Echoes 1 while the
+# tab is waiting for you.
+track() {
+  local wid=$1 active=$2 pane=$3 screen prev now changed dirty
+  now=$(date +%s)
+  screen=$(tmux capture-pane -p -t "$pane" 2>/dev/null | cksum | awk '{print $1"-"$2}')
+  if [ -n "$screen" ]; then
+    prev=$(tmux show-options -wqv -t "$wid" @cowork_screen 2>/dev/null)
+    if [ "$screen" != "$prev" ]; then
+      tmux set-option -wq -t "$wid" @cowork_screen "$screen"
+      tmux set-option -wq -t "$wid" @cowork_changed "$now"
+      # A tab seen for the first time has no baseline: record it, do not flag it.
+      [ -n "$prev" ] && [ "$active" != "1" ] && tmux set-option -wq -t "$wid" @cowork_dirty 1
+    fi
+  fi
+  if [ "$active" = "1" ]; then
+    tmux set-option -wu -t "$wid" @cowork_dirty 2>/dev/null
+    return 0
+  fi
+  dirty=$(tmux show-options -wqv -t "$wid" @cowork_dirty 2>/dev/null)
+  [ "$dirty" = "1" ] || return 0
+  changed=$(tmux show-options -wqv -t "$wid" @cowork_changed 2>/dev/null)
+  [ -n "$changed" ] || return 0
+  # Still printing: not waiting for you yet.
+  [ $((now - changed)) -ge "$IDLE" ] && printf '1\n'
+  return 0
+}
+
+while :; do
+  tmux has-session -t "=$SESSION" 2>/dev/null || exit 0
+  keep_width
+
+  frame=$'\033[H\033[2J'
+  frame+="${BOLD} Sessions${RESET}"$'\n'
+  frame+="${DIM} Alt+1..9 — switch ${RESET}"$'\n'
+  frame+="${DIM} Alt+j/k — next/prev${RESET}"$'\n'
+  frame+="${DIM} Alt+n — new${RESET}"$'\n'
+  frame+="${DIM} Alt+w — close${RESET}"$'\n'
+  frame+="${DIM} ${YEL}●${DIM} waits for you${RESET}"$'\n'
+  frame+="${DIM} ${RED}✖${DIM} ended${RESET}"$'\n\n'
+
+  while IFS=$'\t' read -r idx active name wid pane; do
+    # The agent pane, not whichever pane happens to be active: the list pane's
+    # own directory is the one the tab was opened in.
+    agent=$(tmux list-panes -t "$wid" -F '#{pane_id} #{@cowork_sidebar}' 2>/dev/null | awk '$2!="1"{print $1; exit}')
+    [ -n "$agent" ] && pane=$agent
+    path=$(pane_path "$pane")
+    # Keep the tab name on the directory the agent is actually in.
+    base=${path##*/}
+    if [ -n "$base" ] && [ "$base" != "$name" ]; then
+      tmux rename-window -t "$wid" -- "$base" 2>/dev/null && name=$base
+    fi
+    dead=$(tmux display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null)
+    att=$(track "$wid" "$active" "$pane")
+    if [ "$dead" = "1" ]; then
+      mark="${RED}✖${RESET}"
+    elif [ "$att" = "1" ]; then
+      mark="${YEL}●${RESET}"
+    else
+      mark=" "
+    fi
+    if [ "$active" = "1" ]; then
+      frame+="${mark}${INV} ${idx} ${name} ${RESET}"$'\n'
+    else
+      frame+="${mark} ${idx}  ${name}"$'\n'
+    fi
+    short="${path/#$HOME/~}"
+    if [ "${#short}" -gt 15 ]; then short="…${short: -14}"; fi
+    frame+="${DIM}     ${short}${RESET}"$'\n'
+  done < <(tmux list-windows -t "=$SESSION" -F '#{window_index}	#{window_active}	#{window_name}	#{window_id}	#{pane_id}' 2>/dev/null)
+
+  printf '%s' "$frame"
+  sleep 1
+done
