@@ -58,6 +58,10 @@ while :; do
   frame+="${DIM} Alt+w — close${RESET}"$'\n\n'
 
   while IFS=$'\t' read -r idx active name wid pane; do
+    # The agent pane, not whichever pane happens to be active: the list pane's
+    # own directory is the one the tab was opened in.
+    agent=$(tmux list-panes -t "$wid" -F '#{pane_id} #{@cowork_sidebar}' 2>/dev/null | awk '$2!="1"{print $1; exit}')
+    [ -n "$agent" ] && pane=$agent
     path=$(pane_path "$pane")
     # Keep the tab name on the directory the agent is actually in.
     base=${path##*/}
