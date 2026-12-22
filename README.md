@@ -63,7 +63,7 @@ win over the file, and Qwen Code needs no changes.
 | `COWORK_CLI` | `qwen` | the agent CLI to launch |
 | `COWORK_START_ARGS` | `--continue` | args that resume the last session; empty string disables resume |
 | `COWORK_TABS_SESSION` | `cowork` | tmux session name |
-| `COWORK_TABS_SIDEBAR_WIDTH` | `22` | width of the session list, in columns |
+| `COWORK_TABS_SIDEBAR_WIDTH` | `21` | width of the session list, in columns |
 | `COWORK_TABS_IDLE` | `5` | seconds of silence after which a tab counts as waiting for you |
 | `COWORK_TABS_DETACH` | `0` | `1` creates the session without attaching |
 
