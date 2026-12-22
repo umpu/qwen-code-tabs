@@ -23,6 +23,29 @@ keep_width() {
   [ "$w" = "$TARGET_WIDTH" ] || tmux resize-pane -t "$SELF_PANE" -x "$TARGET_WIDTH" 2>/dev/null || true
 }
 
+# The directory an agent works in. Some CLIs are a wrapper that re-execs the
+# real program, and the directory change happens in that child: #{pane_current_path}
+# keeps reporting the wrapper's own directory. Follow the single-child chain down
+# and take the working directory from its deepest unambiguous process.
+process_path() {
+  local pid=$1 kids
+  while :; do
+    kids=$(pgrep -P "$pid" 2>/dev/null)
+    [ "$(printf '%s\n' "$kids" | grep -c .)" = "1" ] || break
+    pid=$kids
+  done
+  lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1
+}
+
+pane_path() {
+  local pane=$1 pid path
+  pid=$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)
+  [ -n "$pid" ] || { tmux display-message -p -t "$pane" '#{pane_current_path}'; return 0; }
+  path=$(process_path "$pid")
+  [ -n "$path" ] && [ -d "$path" ] || path=$(tmux display-message -p -t "$pane" '#{pane_current_path}')
+  printf '%s\n' "$path"
+}
+
 while :; do
   tmux has-session -t "=$SESSION" 2>/dev/null || exit 0
   keep_width
@@ -34,7 +57,13 @@ while :; do
   frame+="${DIM} Alt+n — new${RESET}"$'\n'
   frame+="${DIM} Alt+w — close${RESET}"$'\n\n'
 
-  while IFS=$'\t' read -r idx active name path; do
+  while IFS=$'\t' read -r idx active name wid pane; do
+    path=$(pane_path "$pane")
+    # Keep the tab name on the directory the agent is actually in.
+    base=${path##*/}
+    if [ -n "$base" ] && [ "$base" != "$name" ]; then
+      tmux rename-window -t "$wid" -- "$base" 2>/dev/null && name=$base
+    fi
     if [ "$active" = "1" ]; then
       frame+="${INV} ${idx}  ${name} ${RESET}"$'\n'
     else
@@ -43,7 +72,7 @@ while :; do
     short="${path/#$HOME/~}"
     if [ "${#short}" -gt 15 ]; then short="…${short: -14}"; fi
     frame+="${DIM}     ${short}${RESET}"$'\n'
-  done < <(tmux list-windows -t "=$SESSION" -F '#{window_index}	#{window_active}	#{window_name}	#{pane_current_path}' 2>/dev/null)
+  done < <(tmux list-windows -t "=$SESSION" -F '#{window_index}	#{window_active}	#{window_name}	#{window_id}	#{pane_id}' 2>/dev/null)
 
   printf '%s' "$frame"
   sleep 1

@@ -88,6 +88,8 @@ to a session list.
   never shows up twice.
 - The list shows tmux windows, so it stays correct when you close a tab with
   `Alt+w` or plain `exit`.
+- The list and the tab name follow the directory the agent works in, so a `/cd`
+  inside the CLI shows up in both.
 - The list keeps its width when the terminal resizes: tmux scales panes
   proportionally, so the list pulls itself back to the configured width.
 
