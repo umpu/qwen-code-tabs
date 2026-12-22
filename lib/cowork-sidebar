@@ -4,7 +4,8 @@
 set -uo pipefail
 
 SESSION="${COWORK_TABS_SESSION:-cowork}"
-TARGET_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-20}"
+TARGET_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-21}"
+IDLE="${COWORK_TABS_IDLE:-5}"
 SELF_PANE="${TMUX_PANE:-}"
 command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
 command -v tmux >/dev/null 2>&1 || exit 0
@@ -48,26 +49,35 @@ pane_path() {
   printf '%s\n' "$path"
 }
 
-# A tab asks for attention when its agent printed something while you were on
-# another tab. The last screen is kept in the window option @cowork_screen, and
-# @cowork_attention is raised on a change and dropped once the tab is selected
-# again. Echoes the current attention state.
+# A tab asks for attention when its agent finished its turn: it printed something
+# while you were on another tab and has been quiet ever since. The last screen,
+# the time of the last change and "output not seen yet" live in the window
+# options @cowork_screen, @cowork_changed and @cowork_dirty. Echoes 1 while the
+# tab is waiting for you.
 track() {
-  local wid=$1 active=$2 pane=$3 screen prev
+  local wid=$1 active=$2 pane=$3 screen prev now changed dirty
+  now=$(date +%s)
   screen=$(tmux capture-pane -p -t "$pane" 2>/dev/null | cksum | awk '{print $1"-"$2}')
   if [ -n "$screen" ]; then
     prev=$(tmux show-options -wqv -t "$wid" @cowork_screen 2>/dev/null)
     if [ "$screen" != "$prev" ]; then
       tmux set-option -wq -t "$wid" @cowork_screen "$screen"
+      tmux set-option -wq -t "$wid" @cowork_changed "$now"
       # A tab seen for the first time has no baseline: record it, do not flag it.
-      [ -n "$prev" ] && [ "$active" != "1" ] && tmux set-option -wq -t "$wid" @cowork_attention 1
+      [ -n "$prev" ] && [ "$active" != "1" ] && tmux set-option -wq -t "$wid" @cowork_dirty 1
     fi
   fi
   if [ "$active" = "1" ]; then
-    tmux set-option -wu -t "$wid" @cowork_attention 2>/dev/null
+    tmux set-option -wu -t "$wid" @cowork_dirty 2>/dev/null
     return 0
   fi
-  tmux show-options -wqv -t "$wid" @cowork_attention 2>/dev/null
+  dirty=$(tmux show-options -wqv -t "$wid" @cowork_dirty 2>/dev/null)
+  [ "$dirty" = "1" ] || return 0
+  changed=$(tmux show-options -wqv -t "$wid" @cowork_changed 2>/dev/null)
+  [ -n "$changed" ] || return 0
+  # Still printing: not waiting for you yet.
+  [ $((now - changed)) -ge "$IDLE" ] && printf '1\n'
+  return 0
 }
 
 while :; do
@@ -80,7 +90,7 @@ while :; do
   frame+="${DIM} Alt+j/k — next/prev${RESET}"$'\n'
   frame+="${DIM} Alt+n — new${RESET}"$'\n'
   frame+="${DIM} Alt+w — close${RESET}"$'\n'
-  frame+="${DIM} ${YEL}●${DIM} new output${RESET}"$'\n'
+  frame+="${DIM} ${YEL}●${DIM} waits for you${RESET}"$'\n'
   frame+="${DIM} ${RED}✖${DIM} ended${RESET}"$'\n\n'
 
   while IFS=$'\t' read -r idx active name wid pane; do
