@@ -59,7 +59,8 @@ track() {
     prev=$(tmux show-options -wqv -t "$wid" @cowork_screen 2>/dev/null)
     if [ "$screen" != "$prev" ]; then
       tmux set-option -wq -t "$wid" @cowork_screen "$screen"
-      [ "$active" = "1" ] || tmux set-option -wq -t "$wid" @cowork_attention 1
+      # A tab seen for the first time has no baseline: record it, do not flag it.
+      [ -n "$prev" ] && [ "$active" != "1" ] && tmux set-option -wq -t "$wid" @cowork_attention 1
     fi
   fi
   if [ "$active" = "1" ]; then
