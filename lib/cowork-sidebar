@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# cowork-sidebar — the session list shown in the left pane of a cowork window.
+# Display only: switching is Alt+1..9, Alt+j/k or Ctrl+b n/p.
+set -uo pipefail
+
+SESSION="${COWORK_TABS_SESSION:-cowork}"
+TARGET_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-20}"
+SELF_PANE="${TMUX_PANE:-}"
+command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
+command -v tmux >/dev/null 2>&1 || exit 0
+
+BOLD=$'\033[1m'
+DIM=$'\033[2m'
+INV=$'\033[7m'
+RESET=$'\033[0m'
+
+# The pane width is fixed: tmux scales panes proportionally when the window is
+# resized, so pull it back to the configured width.
+keep_width() {
+  [ -n "$SELF_PANE" ] || return 0
+  local w
+  w=$(tmux display-message -p -t "$SELF_PANE" '#{pane_width}' 2>/dev/null) || return 0
+  [ "$w" = "$TARGET_WIDTH" ] || tmux resize-pane -t "$SELF_PANE" -x "$TARGET_WIDTH" 2>/dev/null || true
+}
+
+while :; do
+  tmux has-session -t "=$SESSION" 2>/dev/null || exit 0
+  keep_width
+
+  frame=$'\033[H\033[2J'
+  frame+="${BOLD} Sessions${RESET}"$'\n'
+  frame+="${DIM} Alt+1..9 — switch ${RESET}"$'\n'
+  frame+="${DIM} Alt+j/k — next/prev${RESET}"$'\n'
+  frame+="${DIM} Alt+n — new${RESET}"$'\n'
+  frame+="${DIM} Alt+w — close${RESET}"$'\n\n'
+
+  while IFS=$'\t' read -r idx active name path; do
+    if [ "$active" = "1" ]; then
+      frame+="${INV} ${idx}  ${name} ${RESET}"$'\n'
+    else
+      frame+=" ${idx}  ${name}"$'\n'
+    fi
+    short="${path/#$HOME/~}"
+    if [ "${#short}" -gt 15 ]; then short="…${short: -14}"; fi
+    frame+="${DIM}     ${short}${RESET}"$'\n'
+  done < <(tmux list-windows -t "=$SESSION" -F '#{window_index}	#{window_active}	#{window_name}	#{pane_current_path}' 2>/dev/null)
+
+  printf '%s' "$frame"
+  sleep 1
+done

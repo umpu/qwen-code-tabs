@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# cowork — tmux tabs and a sidebar for Qwen Code, and for any other terminal
+# agent CLI: one window per session, a live session list on the left. The first
+# launch resumes the last session of the directory; `cowork new` always starts
+# a fresh one.
+#
+#   cowork            open or resume the current directory
+#   cowork [dir]      same for the given directory
+#   cowork new [dir]  fresh session tab
+#   cowork ls         list sessions
+#   cowork kill       close all sessions
+#   cowork info       show the resolved CLI, resume args and config path
+#   cowork config     edit ~/.config/cowork-tabs/config
+set -euo pipefail
+
+COWORK_LIB="${COWORK_LIB:-$HOME/.local/lib/cowork}"
+
+exec "$COWORK_LIB/cowork-tabs" "$@"

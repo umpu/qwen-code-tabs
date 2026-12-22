@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# cowork-tabs — the engine behind the `cowork` command: agent sessions as tmux
+# tabs, with a live session list on the left. Do not call it from PATH; use
+# `cowork` (installed to ~/.local/bin).
+#
+#   cowork [dir]        open the directory, resuming its last session
+#   cowork new [dir]    start a fresh session tab
+#   cowork ls           list sessions
+#   cowork kill         close all sessions
+#   cowork info         show the resolved CLI, resume args and config path
+#   cowork config       edit the config file
+#
+# Switching: Alt+1..9, Alt+j / Alt+k, or Ctrl+b n / Ctrl+b p.
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+CONFIG_FILE="${COWORK_TABS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/cowork-tabs/config}"
+
+# The config file is plain shell: it may set any COWORK_* variable, and the
+# environment still wins because the file uses ${VAR:-default} forms.
+if [ -f "$CONFIG_FILE" ]; then
+  set +u
+  . "$CONFIG_FILE"
+  set -u
+fi
+
+SESSION="${COWORK_TABS_SESSION:-cowork}"
+CLI="${COWORK_CLI:-qwen}"
+# Arguments that resume the previous session; used on the first launch only.
+if [ -z "${COWORK_START_ARGS+x}" ]; then
+  START_ARGS="--continue"
+else
+  START_ARGS="$COWORK_START_ARGS"
+fi
+DETACH="${COWORK_TABS_DETACH:-0}"
+SIDEBAR_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-20}"
+SIDEBAR_CMD="${COWORK_SIDEBAR_CMD:-$SCRIPT_DIR/cowork-sidebar}"
+
+command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
+command -v tmux >/dev/null 2>&1 || { echo "tmux not found: brew install tmux" >&2; exit 1; }
+command -v "$SIDEBAR_CMD" >/dev/null 2>&1 || { echo "$SIDEBAR_CMD not found" >&2; exit 1; }
+
+read -r -a CLI_CMD <<<"$CLI"
+START_CMD=()
+if [ -n "$START_ARGS" ]; then
+  read -r -a START_CMD <<<"$START_ARGS"
+fi
+
+exists() { tmux has-session -t "=$SESSION" 2>/dev/null; }
+
+attach() {
+  if [ "$DETACH" = "1" ]; then
+    echo "tmux session '$SESSION' is ready: tmux attach -t $SESSION"
+    return
+  fi
+  if [ -n "${TMUX:-}" ]; then
+    tmux switch-client -t "=$SESSION"
+  else
+    tmux attach -t "=$SESSION"
+  fi
+}
+
+# A tab is the agent pane on the right and the session list on the left.
+# resume=1 adds the resume arguments (first launch only, never for a new tab).
+new_tab() {
+  local dir=$1 resume=${2:-0} name agent_pane win arg sub skip
+  local -a agent_cmd=()
+  # Drop resume arguments inherited through the environment, so they are added
+  # exactly once and only when requested.
+  for arg in "${CLI_CMD[@]}"; do
+    skip=0
+    for sub in ${START_CMD[@]+"${START_CMD[@]}"}; do
+      [ "$arg" = "$sub" ] && skip=1
+    done
+    [ "$skip" = "1" ] || agent_cmd+=("$arg")
+  done
+  [ "$resume" = "1" ] && agent_cmd+=(${START_CMD[@]+"${START_CMD[@]}"})
+
+  name=$(basename "$dir")
+  if exists; then
+    win=$(tmux new-window -P -F '#{window_id}' -t "=$SESSION" -c "$dir" -n "$name" \
+      -- ${agent_cmd[@]+"${agent_cmd[@]}"})
+  else
+    win=$(tmux new-session -d -P -F '#{window_id}' -s "$SESSION" -c "$dir" -n "$name" \
+      -- ${agent_cmd[@]+"${agent_cmd[@]}"})
+  fi
+  agent_pane=$(tmux list-panes -t "$win" -F '#{pane_id}' | head -1)
+  tmux split-window -hb -l "$SIDEBAR_WIDTH" -t "$agent_pane" -c "$dir" \
+    -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
+    -- "$SIDEBAR_CMD"
+  tmux select-pane -t "$agent_pane"
+}
+
+cmd="${1:-}"
+case "$cmd" in
+  -h|--help|help)
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+    ;;
+  info|where)
+    echo "cli:        $CLI"
+    echo "start args: ${START_ARGS:-none}"
+    echo "session:    $SESSION"
+    echo "config:     $CONFIG_FILE"
+    exit 0
+    ;;
+  config|edit)
+    mkdir -p "$(dirname "$CONFIG_FILE")"
+    [ -f "$CONFIG_FILE" ] || printf '%s\n' "# cowork-tabs config" >"$CONFIG_FILE"
+    exec "${EDITOR:-vi}" "$CONFIG_FILE"
+    ;;
+  ls|list)
+    exists || { echo "no sessions: cowork [dir]"; exit 0; }
+    tmux list-windows -t "=$SESSION" -F '#{window_index}  #{window_name}  #{pane_current_path}#{?window_active,  <-,}'
+    exit 0
+    ;;
+  kill)
+    if exists; then
+      tmux kill-session -t "=$SESSION"
+      echo "all sessions closed"
+    else
+      echo "no sessions"
+    fi
+    exit 0
+    ;;
+  new)
+    shift
+    dir="${1:-$PWD}"
+    dir=$(cd "$dir" && pwd)
+    new_tab "$dir" 0
+    attach
+    exit 0
+    ;;
+esac
+
+dir="$PWD"
+if [ "$#" -gt 0 ]; then
+  dir=$(cd "$1" && pwd)
+fi
+
+if exists; then
+  echo "session '$SESSION' is already open — attaching (new tab: cowork new [dir])"
+  attach
+  exit 0
+fi
+
+new_tab "$dir" 1
+attach
