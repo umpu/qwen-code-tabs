@@ -34,6 +34,7 @@ else
 fi
 DETACH="${COWORK_TABS_DETACH:-0}"
 SIDEBAR_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-20}"
+IDLE="${COWORK_TABS_IDLE:-5}"
 SIDEBAR_CMD="${COWORK_SIDEBAR_CMD:-$SCRIPT_DIR/cowork-sidebar}"
 
 command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
@@ -90,6 +91,7 @@ new_tab() {
   tmux set-option -w -t "$win" remain-on-exit on
   sidebar_pane=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$agent_pane" -c "$dir" \
     -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
+    -e "COWORK_TABS_IDLE=$IDLE" \
     -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD")
   # The list is display only: read nothing from the keyboard, never take the
   # cursor, and stay out of the way of Alt+arrows.

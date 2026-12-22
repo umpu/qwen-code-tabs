@@ -44,10 +44,12 @@ what each tab is doing:
 
 | Mark | Meaning |
 | --- | --- |
-| `●` yellow | the agent printed something while you were on another tab |
+| `●` yellow | the agent finished a turn and waits for you |
 | `✖` red | the agent exited; the tab stays until `Alt+w` closes it |
 
-The mark clears as soon as you switch to that tab.
+A tab is flagged once its output has stopped for `COWORK_TABS_IDLE` seconds
+(5 by default), so a working agent is not marked. The mark clears as soon as
+you switch to that tab.
 
 <details>
 <summary>Configuration</summary>
@@ -62,6 +64,7 @@ win over the file, and Qwen Code needs no changes.
 | `COWORK_START_ARGS` | `--continue` | args that resume the last session; empty string disables resume |
 | `COWORK_TABS_SESSION` | `cowork` | tmux session name |
 | `COWORK_TABS_SIDEBAR_WIDTH` | `20` | width of the session list, in columns |
+| `COWORK_TABS_IDLE` | `5` | seconds of silence after which a tab counts as waiting for you |
 | `COWORK_TABS_DETACH` | `0` | `1` creates the session without attaching |
 
 </details>
