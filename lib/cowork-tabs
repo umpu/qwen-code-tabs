@@ -85,6 +85,9 @@ new_tab() {
       -- ${agent_cmd[@]+"${agent_cmd[@]}"})
   fi
   agent_pane=$(tmux list-panes -t "$win" -F '#{pane_id}' | head -1)
+  # Keep a tab whose agent exited on screen, so the list can show it as ended
+  # (✖) instead of it vanishing; Alt+w closes it.
+  tmux set-option -w -t "$win" remain-on-exit on
   sidebar_pane=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$agent_pane" -c "$dir" \
     -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
     -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD")
