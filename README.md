@@ -34,6 +34,10 @@ cowork info       # which CLI and flags are in use
 | `Alt+w` | close the current tab |
 | `Alt+arrows` | switch panes inside a tab, never into the list |
 
+Keys work in any layout: tmux sees the character, so with the Russian layout
+`Alt+т` / `Alt+о` / `Alt+л` / `Alt+ц` do what `Alt+n` / `Alt+j` / `Alt+k` /
+`Alt+w` do.
+
 The list on the left is display only: it never takes the cursor, and nothing
 typed reaches it — neither with the mouse nor with `Alt+arrows`.
 
