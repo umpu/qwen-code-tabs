@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# cowork-pane — Alt+arrow pane switching that skips the session list.
+#
+#   cowork-pane <pane-id> L|R|U|D
+#
+# The list pane is marked with the pane option @cowork_sidebar=1. A disabled
+# pane still takes part in keyboard pane switching, so focus that would land in
+# the list is handed back to the pane the key was pressed in.
+set -uo pipefail
+command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
+command -v tmux >/dev/null 2>&1 || exit 0
+
+start=${1:-}
+dir=${2:-L}
+[ -n "$start" ] || exit 0
+
+win=$(tmux display -p -t "$start" '#{window_id}' 2>/dev/null) || exit 0
+tmux select-pane -t "$start" -"$dir" 2>/dev/null || exit 0
+now=$(tmux list-panes -t "$win" -F '#{pane_id} #{pane_active}' 2>/dev/null | awk '$2=="1"{print $1; exit}')
+[ -n "$now" ] || exit 0
+
+if [ "$(tmux display -p -t "$now" '#{@cowork_sidebar}' 2>/dev/null)" = "1" ]; then
+  tmux select-pane -t "$start"
+fi
