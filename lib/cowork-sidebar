@@ -106,6 +106,12 @@ track() {
   return 0
 }
 
+# Redrawing the whole pane every second makes the terminal re-rasterise every
+# update even when nothing changed. Keep the last frame and print only when it
+# differs; paint in place instead of clearing the screen first.
+PREV=''
+prev=()
+
 while :; do
   tmux has-session -t "=$SESSION" 2>/dev/null || exit 0
 
@@ -122,7 +128,7 @@ while :; do
     [ "$self_width" = "$TARGET_WIDTH" ] || tmux resize-pane -t "$SELF_PANE" -x "$TARGET_WIDTH" 2>/dev/null || true
   fi
 
-  frame=$'\033[H\033[2J'
+  frame=''
   frame+="${BOLD} Sessions${RESET}"$'\n'
   frame+="${DIM} Alt+1..9 — switch ${RESET}"$'\n'
   frame+="${DIM} Alt+j/k — next/prev${RESET}"$'\n'
@@ -167,6 +173,28 @@ while :; do
     frame+="${DIM}     ${short}${RESET}"$'\n'
   done < <(tmux list-windows -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}' 2>/dev/null)
 
-  printf '%s' "$frame"
+  if [ "$frame" != "$PREV" ]; then
+    # Only the rows that actually changed are rewritten, each at its own row:
+    # a switch between tabs moves the highlight on one line, and repainting the
+    # whole pane makes the terminal redraw every cell of the window instead.
+    body=${frame%$'\n'}
+    cur=()
+    while IFS= read -r line; do cur[${#cur[@]}]="$line"; done <<<"$body"
+    out=''
+    rows=${#cur[@]}
+    i=0
+    while [ "$i" -lt "$rows" ]; do
+      if [ "${cur[i]}" != "${prev[i]-}" ]; then
+        out+=$'\033['"$((i + 1))"$';1H'"${cur[i]}"$'\033[K'
+      fi
+      i=$((i + 1))
+    done
+    if [ "$rows" -lt "${#prev[@]}" ]; then
+      out+=$'\033['"$((rows + 1))"$';1H'$'\033[J'
+    fi
+    [ -n "$out" ] && printf '%s' "$out"
+    prev=("${cur[@]}")
+    PREV=$frame
+  fi
   sleep 1
 done

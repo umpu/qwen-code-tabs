@@ -122,6 +122,34 @@ agent, cli, macos, linux.
 
 </details>
 
+<details>
+<summary>Performance</summary>
+
+An idle list costs nothing, which matters because the sidebar redraws next to a
+busy agent pane:
+
+- only the visible tab draws and polls; the lists of the other tabs just sleep,
+  so four tabs do not mean four pollers;
+- the list compares the new frame with the previous one and returns without
+  writing anything when they match;
+- when the frame did change, only the rows that changed are rewritten at their
+  own position — a tab switch moves the highlight on one line, not the whole
+  pane — and the screen is never cleared (`ESC[2J` is not used at all);
+- the expensive lookups (the `lsof` that resolves a pane's directory, the
+  `capture-pane` that decides whether a tab waits for you) are cached per pid
+  and skipped for a pane whose agent already exited.
+
+Measure it yourself — with nothing changing, the list writes zero bytes:
+
+```sh
+tmux pipe-pane -O -t <sidebar-pane> 'cat >> /tmp/sidebar.out'
+sleep 10
+tmux pipe-pane -t <sidebar-pane>
+wc -c </tmp/sidebar.out      # 0
+```
+
+</details>
+
 ## License
 
 MIT
