@@ -93,6 +93,20 @@ while :; do
 
   self_active=''
   self_width=''
+  # Our own row first: the width is kept even while this tab is in the
+  # background, so a terminal resize does not leave a stretched list behind for
+  # the moment you switch back.
+  if [ -n "$SELF_PANE" ]; then
+    while IFS='|' read -r idx active name wid pane sb pid dead cwd width act; do
+      [ "$pane" = "$SELF_PANE" ] || continue
+      self_active=$active
+      self_width=$width
+      break
+    done <<<"$rows"
+    if [ "$self_width" != "$TARGET_WIDTH" ]; then
+      tmux resize-pane -t "$SELF_PANE" -x "$TARGET_WIDTH" 2>/dev/null || true
+    fi
+  fi
 
   frame=''
   frame+="${BOLD} Sessions${RESET}"$'\n'
@@ -164,9 +178,6 @@ while :; do
       sleep 1
       continue
     fi
-    # The pane width is fixed: tmux scales panes proportionally when the window is
-    # resized, so pull it back to the configured width.
-    [ "$self_width" = "$TARGET_WIDTH" ] || tmux resize-pane -t "$SELF_PANE" -x "$TARGET_WIDTH" 2>/dev/null || true
   fi
 
   if [ "$frame" != "$PREV" ]; then
