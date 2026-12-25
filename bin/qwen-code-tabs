@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# qwen-code-tabs — tmux tabs and a sidebar for Qwen Code, and for any other terminal
+# agent CLI: one window per session, a live session list on the left. The first
+# launch resumes the last session of the directory; `qwen-code-tabs new` always starts
+# a fresh one.
+#
+#   qwen-code-tabs            open or resume the current directory
+#   qwen-code-tabs [dir]      same for the given directory
+#   qwen-code-tabs new [dir]  fresh session tab
+#   qwen-code-tabs ls         list sessions
+#   qwen-code-tabs kill       close all sessions
+#   qwen-code-tabs info       show the resolved CLI, resume args and config path
+#   qwen-code-tabs config     edit ~/.config/qwen-code-tabs/config
+set -euo pipefail
+
+QWEN_CODE_TABS_LIB="${QWEN_CODE_TABS_LIB:-$HOME/.local/lib/qwen-code-tabs}"
+
+exec "$QWEN_CODE_TABS_LIB/qwen-code-tabs" "$@"

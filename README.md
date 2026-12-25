@@ -12,31 +12,31 @@ start again.
 git clone https://github.com/umpu/qwen-code-tabs.git
 cd qwen-code-tabs
 ./install.sh
-cowork
+qwen-code-tabs
 ```
 
-Adds the `cowork` command, a tmux block and a config file. Needs tmux 3.2+
+Adds the `qwen-code-tabs` command, a tmux block and a config file. Needs tmux 3.2+
 (`brew install tmux`) and the `qwen` CLI. Safe to re-run: it keeps your tmux
-config and never overwrites `~/.config/cowork-tabs/config`.
+config and never overwrites `~/.config/qwen-code-tabs/config`.
 
 ```sh
-cowork            # open the directory, resuming its last session
-cowork new        # new tab with a fresh session
-cowork ls         # list sessions
-cowork repair     # give a tab back its session list if it has none
-cowork reload     # restart the session lists in place (after an update)
-cowork kill       # close every tab
-cowork info       # which CLI and flags are in use
+qwen-code-tabs            # open the directory, resuming its last session
+qwen-code-tabs new        # new tab with a fresh session
+qwen-code-tabs ls         # list sessions
+qwen-code-tabs repair     # give a tab back its session list if it has none
+qwen-code-tabs reload     # restart the session lists in place (after an update)
+qwen-code-tabs kill       # close every tab
+qwen-code-tabs info       # which CLI and flags are in use
 ```
 
 After `git pull && ./install.sh`, the lists that are already running keep the old
-code until they restart: `cowork reload` does that without touching the agent
+code until they restart: `qwen-code-tabs reload` does that without touching the agent
 panes or the conversation.
 
-Every tab created by `cowork` gets both panes. A tab made some other way — by
+Every tab created by `qwen-code-tabs` gets both panes. A tab made some other way — by
 hand with `tmux new-window`, by a wrapper that drives tmux itself, or one whose
-list process died — is repaired on the next `cowork`, and immediately with
-`cowork repair`.
+list process died — is repaired on the next `qwen-code-tabs`, and immediately with
+`qwen-code-tabs repair`.
 
 | Key | Action |
 | --- | --- |
@@ -59,7 +59,7 @@ what each tab is doing:
 | `●` yellow | the agent printed something after you last looked at it |
 | `✖` red | the agent exited; the tab stays until `Ctrl+w` closes it |
 
-A tab is flagged once its text has stopped changing for `COWORK_TABS_IDLE`
+A tab is flagged once its text has stopped changing for `QWEN_CODE_TABS_IDLE`
 seconds (5 by default), so a working agent is not marked. Only the text on
 screen counts: an agent that keeps repainting its own status line adds nothing
 to read and is not flagged. The mark clears as soon as you switch to that tab.
@@ -67,18 +67,18 @@ to read and is not flagged. The mark clears as soon as you switch to that tab.
 <details>
 <summary>Configuration</summary>
 
-One file, `~/.config/cowork-tabs/config`, written in plain shell. Open it with
-`cowork config`, inspect the result with `cowork info`. Environment variables
+One file, `~/.config/qwen-code-tabs/config`, written in plain shell. Open it with
+`qwen-code-tabs config`, inspect the result with `qwen-code-tabs info`. Environment variables
 win over the file, and Qwen Code needs no changes.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `COWORK_CLI` | `qwen` | the agent CLI to launch |
-| `COWORK_START_ARGS` | `--continue` | args that resume the last session; empty string disables resume |
-| `COWORK_TABS_SESSION` | `cowork` | tmux session name |
-| `COWORK_TABS_SIDEBAR_WIDTH` | `21` | width of the session list, in columns |
-| `COWORK_TABS_IDLE` | `5` | seconds of silence after which a tab counts as waiting for you |
-| `COWORK_TABS_DETACH` | `0` | `1` creates the session without attaching |
+| `QWEN_CODE_TABS_CLI` | `qwen` | the agent CLI to launch |
+| `QWEN_CODE_TABS_START_ARGS` | `--continue` | args that resume the last session; empty string disables resume |
+| `QWEN_CODE_TABS_SESSION` | `qwen-code-tabs` | tmux session name |
+| `QWEN_CODE_TABS_SIDEBAR_WIDTH` | `21` | width of the session list, in columns |
+| `QWEN_CODE_TABS_IDLE` | `5` | seconds of silence after which a tab counts as waiting for you |
+| `QWEN_CODE_TABS_DETACH` | `0` | `1` creates the session without attaching |
 
 </details>
 
@@ -87,25 +87,25 @@ win over the file, and Qwen Code needs no changes.
 
 Uncomment one line in the config file, or set it for a single run:
 
-| CLI | `COWORK_CLI` |
+| CLI | `QWEN_CODE_TABS_CLI` |
 | --- | --- |
 | Qwen Code | `qwen` (default) |
 | Claude Code | `claude` |
 | Codex | `codex` |
 | Bitrix24 Cowork Code CLI | `b24-cowork-code-cli` |
 
-Resume flags differ between CLIs — set `COWORK_START_ARGS` to match, or to `""`
+Resume flags differ between CLIs — set `QWEN_CODE_TABS_START_ARGS` to match, or to `""`
 when there is nothing to resume:
 
 ```sh
-COWORK_START_ARGS="--continue"   # qwen, claude, b24-cowork-code-cli
-COWORK_START_ARGS=""             # no resume flag
+QWEN_CODE_TABS_START_ARGS="--continue"   # qwen, claude, b24-cowork-code-cli
+QWEN_CODE_TABS_START_ARGS=""             # no resume flag
 ```
 
-Nothing is patched or proxied: `cowork` just runs your CLI in a tmux window next
+Nothing is patched or proxied: `qwen-code-tabs` just runs your CLI in a tmux window next
 to a session list.
 
-A `COWORK_CLI` that is not on `PATH` is reported before any tab is opened, and
+A `QWEN_CODE_TABS_CLI` that is not on `PATH` is reported before any tab is opened, and
 the message names the known CLIs that are installed.
 
 </details>
@@ -113,9 +113,9 @@ the message names the known CLIs that are installed.
 <details>
 <summary>How sessions work</summary>
 
-- The first `cowork` starts a tmux session named `cowork` and resumes the most
+- The first `qwen-code-tabs` starts a tmux session named `qwen-code-tabs` and resumes the most
   recent conversation in that directory.
-- Every later tab (`cowork new`, `Ctrl+t`) starts fresh, so the same conversation
+- Every later tab (`qwen-code-tabs new`, `Ctrl+t`) starts fresh, so the same conversation
   never shows up twice.
 - The list shows tmux windows, so it stays correct when you close a tab with
   `Ctrl+w`; a tab whose agent exited keeps its last screen with `✖` until you
@@ -176,9 +176,9 @@ Thirteen checks against a private tmux socket — your own sessions are never
 addressed: shell syntax, the list writes nothing while nothing changes, no
 full-screen clear, the frame contents and the active-tab highlight, the width
 being restored after a resize, a redraw on a tab switch, hidden tabs staying
-silent, the `✖` and `●` marks, `cowork-tabs new` in an isolated `HOME`, the key
+silent, the `✖` and `●` marks, `qwen-code-tabs new` in an isolated `HOME`, the key
 bindings the shipped tmux config defines, `install.sh` in an isolated
-`PREFIX`/`HOME` (twice, to prove it stays idempotent), and `cowork reload`
+`PREFIX`/`HOME` (twice, to prove it stays idempotent), and `qwen-code-tabs reload`
 restarting the running lists in place.
 
 </details>

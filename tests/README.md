@@ -1,11 +1,11 @@
 # tests
 
-Автотесты для `lib/cowork-sidebar`, `lib/cowork-tabs` и `bin/cowork`. Запуск из корня репозитория:
+Автотесты для `lib/qwen-code-tabs-sidebar`, `lib/qwen-code-tabs` и `bin/qwen-code-tabs`. Запуск из корня репозитория:
 
     ./tests/run.sh
 
-Все tmux-сессии создаются на отдельном сокете `/tmp/test-cowork-$$.sock` с префиксом `test-cowork-$$`;
-сессия пользователя `cowork` не затрагивается. Trap убирает tmux-сервер, сокет и временные файлы.
+Все tmux-сессии создаются на отдельном сокете `/tmp/test-qwen-code-tabs-$$.sock` с префиксом `test-qwen-code-tabs-$$`;
+сессия пользователя `qwen-code-tabs` не затрагивается. Trap убирает tmux-сервер, сокет и временные файлы.
 Код возврата 0 — все тесты прошли, иначе 1. Нужны tmux 3.2+, bash и стандартные awk/sed/grep/tr/wc.
 
 Покрытие:
@@ -17,4 +17,4 @@
 6. Переключение окна: сайдбар нового активного окна печатает кадр с маркером на нём.
 7. Сайдбар невидимого окна молчит 5 с (0 байт).
 8. Панель агента после `sleep 1` с remain-on-exit даёт `✖` в строке вкладки.
-9. `cowork-tabs new` в изоляции: 2 панели, левая 21, `@cowork_sidebar=1`, `remain-on-exit=on`.
+9. `qwen-code-tabs new` в изоляции: 2 панели, левая 21, `@qwen_code_tabs_sidebar=1`, `remain-on-exit=on`.

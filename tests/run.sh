@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/run.sh — end-to-end checks for cowork-sidebar and cowork-tabs.
+# tests/run.sh — end-to-end checks for qwen-code-tabs-sidebar and qwen-code-tabs.
 # Runs against a private tmux server; the user's sessions are never touched.
 set -u
 
@@ -286,8 +286,8 @@ test_dead_pane_mark() {
   return 0
 }
 
-# 9. lib/cowork-tabs new in an isolated environment (temp HOME/XDG, private tmux
-#    server): one window, two panes, left pane 21 cols tagged @cowork_sidebar=1,
+# 9. lib/qwen-code-tabs new in an isolated environment (temp HOME/XDG, private tmux
+#    server): one window, two panes, left pane 21 cols tagged @qwen_code_tabs_sidebar=1,
 #    window option remain-on-exit=on.
 test_launcher_new() {
   local s="${PREFIX}-launch"
@@ -298,7 +298,7 @@ test_launcher_new() {
   register_session "$s"
   cat > "$lscript" <<EOF
 #!/bin/sh
-env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' COWORK_TABS_SESSION='$s' COWORK_CLI=/bin/cat COWORK_TABS_DETACH=1 '$LAUNCHER' new '$ldir' >'$outfile' 2>&1
+env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' QWEN_CODE_TABS_SESSION='$s' QWEN_CODE_TABS_CLI=/bin/cat QWEN_CODE_TABS_DETACH=1 '$LAUNCHER' new '$ldir' >'$outfile' 2>&1
 echo \$? >'$rcfile'
 EOF
   runner_win=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" \
@@ -313,17 +313,17 @@ EOF
     i=$((i + 1))
   done
   if [ ! -f "$rcfile" ]; then
-    REASON="cowork-tabs new did not finish within 8s"
+    REASON="qwen-code-tabs new did not finish within 8s"
     return 1
   fi
   rc=$(cat "$rcfile")
   out=$(cat "$outfile" 2>/dev/null)
   if [ "$rc" != "0" ]; then
-    REASON="cowork-tabs new exited $rc: $(printf '%s' "$out" | head -1)"
+    REASON="qwen-code-tabs new exited $rc: $(printf '%s' "$out" | head -1)"
     return 1
   fi
   if ! tm has-session -t "=$s" 2>/dev/null; then
-    REASON="cowork-tabs new did not create session '$s' (output: $(printf '%s' "$out" | head -1))"
+    REASON="qwen-code-tabs new did not create session '$s' (output: $(printf '%s' "$out" | head -1))"
     return 1
   fi
   count=$(tm list-windows -t "=$s" 2>/dev/null | wc -l | tr -d ' ')
@@ -332,7 +332,7 @@ EOF
     return 1
   fi
   win=$(tm list-windows -t "=$s" -F '#{window_id}' 2>/dev/null | head -1)
-  panes=$(tm list-panes -t "$win" -F '#{pane_left}|#{pane_width}|#{@cowork_sidebar}|#{pane_id}' 2>/dev/null)
+  panes=$(tm list-panes -t "$win" -F '#{pane_left}|#{pane_width}|#{@qwen_code_tabs_sidebar}|#{pane_id}' 2>/dev/null)
   count=$(printf '%s\n' "$panes" | wc -l | tr -d ' ')
   if [ "$count" != "2" ]; then
     REASON="expected 2 panes in the new window, got ${count:-0}"
@@ -349,7 +349,7 @@ EOF
     return 1
   fi
   if [ "$tag" != "1" ]; then
-    REASON="left pane @cowork_sidebar is '$tag', expected 1"
+    REASON="left pane @qwen_code_tabs_sidebar is '$tag', expected 1"
     return 1
   fi
   roe=$(tm show-options -wv -t "$win" remain-on-exit 2>/dev/null)
@@ -361,7 +361,7 @@ EOF
 }
 
 # 10. The wait mark: a tab that printed while you were looking at another tab,
-#     and has been quiet for COWORK_TABS_IDLE seconds, shows ●; switching to that
+#     and has been quiet for QWEN_CODE_TABS_IDLE seconds, shows ●; switching to that
 #     tab clears the mark. This is the only stateful part of the list.
 test_wait_mark() {
   local s="${PREFIX}-mark" dir="$HOME_T/proj-a" sidebar1 agent2
@@ -391,10 +391,10 @@ test_wait_mark() {
 #     Ctrl+t, Ctrl+w, the pane arrows. A typo here would silently take a
 #     key away from the user.
 test_key_bindings() {
-  local conf="$ROOT/tmux/cowork-tabs.conf" have prefix_have want missing=''
-  [ -f "$conf" ] || { REASON="tmux/cowork-tabs.conf is missing"; return 1; }
+  local conf="$ROOT/tmux/qwen-code-tabs.conf" have prefix_have want missing=''
+  [ -f "$conf" ] || { REASON="tmux/qwen-code-tabs.conf is missing"; return 1; }
   if ! tm source-file "$conf" >/dev/null 2>&1; then
-    REASON="could not source tmux/cowork-tabs.conf into the test server"
+    REASON="could not source tmux/qwen-code-tabs.conf into the test server"
     return 1
   fi
   have=$(tm list-keys -T root 2>/dev/null | awk '{print $4}')
@@ -437,22 +437,22 @@ test_install() {
     return 1
   fi
 
-  for n in lib/cowork/cowork-tabs lib/cowork/cowork-sidebar lib/cowork/cowork-pane lib/cowork/cowork-tabs.conf bin/cowork; do
+  for n in lib/qwen-code-tabs/qwen-code-tabs lib/qwen-code-tabs/qwen-code-tabs-sidebar lib/qwen-code-tabs/qwen-code-tabs-pane lib/qwen-code-tabs/qwen-code-tabs.conf bin/qwen-code-tabs; do
     if [ ! -f "$iprefix/$n" ]; then
       REASON="install.sh did not create $n"
       return 1
     fi
   done
-  for n in lib/cowork/cowork-tabs lib/cowork/cowork-sidebar lib/cowork/cowork-pane bin/cowork; do
+  for n in lib/qwen-code-tabs/qwen-code-tabs lib/qwen-code-tabs/qwen-code-tabs-sidebar lib/qwen-code-tabs/qwen-code-tabs-pane bin/qwen-code-tabs; do
     [ -x "$iprefix/$n" ] || { REASON="$n is not executable"; return 1; }
   done
-  [ -f "$ixdg/cowork-tabs/config" ] || { REASON="the config file was not created"; return 1; }
+  [ -f "$ixdg/qwen-code-tabs/config" ] || { REASON="the config file was not created"; return 1; }
   [ -f "$conf" ] || { REASON="~/.tmux.conf was not created"; return 1; }
-  if [ "$(grep -c '>>> cowork-tabs >>>' "$conf")" != "1" ]; then
+  if [ "$(grep -c '>>> qwen-code-tabs >>>' "$conf")" != "1" ]; then
     REASON="the tmux.conf block was not added exactly once"
     return 1
   fi
-  grep -qF "source-file \"$iprefix/lib/cowork/cowork-tabs.conf\"" "$conf" || {
+  grep -qF "source-file \"$iprefix/lib/qwen-code-tabs/qwen-code-tabs.conf\"" "$conf" || {
     REASON="the tmux.conf block does not source the installed conf"
     return 1
   }
@@ -476,25 +476,25 @@ test_install() {
     REASON="the second install.sh run failed"
     return 1
   fi
-  if [ "$(grep -c '>>> cowork-tabs >>>' "$conf")" != "1" ]; then
+  if [ "$(grep -c '>>> qwen-code-tabs >>>' "$conf")" != "1" ]; then
     REASON="the second run duplicated the tmux.conf block"
     return 1
   fi
   return 0
 }
 
-# 13. cowork reload restarts every session list in place: the list pids change,
+# 13. qwen-code-tabs reload restarts every session list in place: the list pids change,
 #     both tabs keep their marked pane, and the transcript pane is untouched.
 test_reload() {
   local s="${PREFIX}-reload" dir="$HOME_T/proj-a" before after n rcfile rscript runner i
   new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
   add_tab_window "$s" "$dir" 0 /bin/sh || { REASON="could not add a second tab"; return 1; }
-  before=$(tm list-panes -s -t "$s" -F '#{@cowork_sidebar} #{pane_pid}' | awk '$1=="1"{print $2}' | sort)
+  before=$(tm list-panes -s -t "$s" -F '#{@qwen_code_tabs_sidebar} #{pane_pid}' | awk '$1=="1"{print $2}' | sort)
   rcfile="$WORK/reload.rc"
   rscript="$WORK/reload.sh"
   cat >"$rscript" <<EOF
 #!/bin/sh
-env COWORK_TABS_SESSION='$s' '$LAUNCHER' reload >/dev/null 2>&1
+env QWEN_CODE_TABS_SESSION='$s' '$LAUNCHER' reload >/dev/null 2>&1
 echo \$? >'$rcfile'
 EOF
   runner=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" -n reload-runner -- sh "$rscript" 2>/dev/null)
@@ -508,16 +508,16 @@ EOF
     i=$((i + 1))
   done
   if [ "$(cat "$rcfile" 2>/dev/null)" != "0" ]; then
-    REASON="cowork-tabs reload exited non-zero"
+    REASON="qwen-code-tabs reload exited non-zero"
     return 1
   fi
   sleep 1
-  after=$(tm list-panes -s -t "$s" -F '#{@cowork_sidebar} #{pane_pid}' | awk '$1=="1"{print $2}' | sort)
+  after=$(tm list-panes -s -t "$s" -F '#{@qwen_code_tabs_sidebar} #{pane_pid}' | awk '$1=="1"{print $2}' | sort)
   if [ -z "$after" ] || [ "$before" = "$after" ]; then
     REASON="the list processes were not restarted"
     return 1
   fi
-  n=$(tm list-panes -s -t "$s" -F '#{@cowork_sidebar}' | grep -cx 1)
+  n=$(tm list-panes -s -t "$s" -F '#{@qwen_code_tabs_sidebar}' | grep -cx 1)
   if [ "$n" != "2" ]; then
     REASON="expected two tabs with a marked list after reload, got $n"
     return 1
@@ -535,7 +535,7 @@ test_cli_not_found() {
   register_session "$s"
   cat > "$lscript" <<EOF
 #!/bin/sh
-env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' COWORK_TABS_SESSION='$s' COWORK_CLI=no-such-agent-cli COWORK_TABS_DETACH=1 '$LAUNCHER' new '$ldir' >'$outfile' 2>&1
+env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' QWEN_CODE_TABS_SESSION='$s' QWEN_CODE_TABS_CLI=no-such-agent-cli QWEN_CODE_TABS_DETACH=1 '$LAUNCHER' new '$ldir' >'$outfile' 2>&1
 echo \$? >'$rcfile'
 EOF
   runner_win=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" \
@@ -550,13 +550,13 @@ EOF
     i=$((i + 1))
   done
   if [ ! -f "$rcfile" ]; then
-    REASON="cowork-tabs new did not finish within 8s"
+    REASON="qwen-code-tabs new did not finish within 8s"
     return 1
   fi
   rc=$(cat "$rcfile")
   out=$(cat "$outfile" 2>/dev/null)
   if [ "$rc" = "0" ]; then
-    REASON="cowork-tabs new exited 0 with a missing CLI"
+    REASON="qwen-code-tabs new exited 0 with a missing CLI"
     return 1
   fi
   case "$out" in
@@ -615,7 +615,7 @@ test_unpin_window() {
   rscript="$WORK/pin.sh"
   cat >"$rscript" <<EOF
 #!/bin/sh
-env COWORK_TABS_SESSION='$s' '$LAUNCHER' repair >/dev/null 2>&1
+env QWEN_CODE_TABS_SESSION='$s' '$LAUNCHER' repair >/dev/null 2>&1
 echo \$? >'$rcfile'
 EOF
   runner=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" -n pin-runner -- sh "$rscript" 2>/dev/null)
@@ -629,7 +629,7 @@ EOF
     i=$((i + 1))
   done
   if [ ! -f "$rcfile" ]; then
-    REASON="cowork-tabs repair did not finish within 8s"
+    REASON="qwen-code-tabs repair did not finish within 8s"
     return 1
   fi
   if tm show-options -w -t "$win" 2>/dev/null | grep -q 'window-size manual'; then

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# cowork-sidebar — the session list shown in the left pane of a cowork window.
+# qwen-code-tabs-sidebar — the session list shown in the left pane of a qwen-code-tabs window.
 # Display only: switching is Alt+1..9 or Ctrl+b n/p.
 set -uo pipefail
 
-SESSION="${COWORK_TABS_SESSION:-cowork}"
-TARGET_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-21}"
-IDLE="${COWORK_TABS_IDLE:-5}"
+SESSION="${QWEN_CODE_TABS_SESSION:-qwen-code-tabs}"
+TARGET_WIDTH="${QWEN_CODE_TABS_SIDEBAR_WIDTH:-21}"
+IDLE="${QWEN_CODE_TABS_IDLE:-5}"
 SELF_PANE="${TMUX_PANE:-}"
 command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
 command -v tmux >/dev/null 2>&1 || exit 0
@@ -65,15 +65,15 @@ process_path() {
 # its window's state. The fields are separated by "|" so that an unset option
 # (an empty field) does not shift the rest of the line.
 session_panes() {
-  tmux list-panes -s -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}|#{pane_id}|#{@cowork_sidebar}|#{pane_pid}|#{pane_dead}|#{pane_current_path}|#{pane_width}|#{pane_height}|#{@cowork_seen}|#{@cowork_sig}|#{@cowork_changed}' 2>/dev/null
+  tmux list-panes -s -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}|#{pane_id}|#{@qwen_code_tabs_sidebar}|#{pane_pid}|#{pane_dead}|#{pane_current_path}|#{pane_width}|#{pane_height}|#{@qwen_code_tabs_seen}|#{@qwen_code_tabs_sig}|#{@qwen_code_tabs_changed}' 2>/dev/null
 }
 
 # A tab asks for attention when its agent finished its turn: it printed something
 # after you last looked at it and has been quiet since. "Printed something" is
-# judged by the text of the agent's pane, @cowork_sig being its last 40 characters
+# judged by the text of the agent's pane, @qwen_code_tabs_sig being its last 40 characters
 # and its length: #{window_activity} ticks on redraws that change nothing, so a tab
 # nobody touched was flagged again and again, long after its agent had stopped.
-# "Looked at" is @cowork_seen. Both live on the window, not in this process: every
+# "Looked at" is @qwen_code_tabs_seen. Both live on the window, not in this process: every
 # tab's sidebar runs this loop and only one list is on screen, so a copy held in
 # memory would answer differently from the one on screen.
 
@@ -124,9 +124,9 @@ while :; do
     while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen sig changed; do
       [ "$sb" = "1" ] && continue
       [ -n "$pane" ] || continue
-      tmux set-option -w -t "$wid" @cowork_seen "$now" 2>/dev/null
-      tmux set-option -wu -t "$wid" @cowork_sig 2>/dev/null
-      tmux set-option -wu -t "$wid" @cowork_changed 2>/dev/null
+      tmux set-option -w -t "$wid" @qwen_code_tabs_seen "$now" 2>/dev/null
+      tmux set-option -wu -t "$wid" @qwen_code_tabs_sig 2>/dev/null
+      tmux set-option -wu -t "$wid" @qwen_code_tabs_changed 2>/dev/null
     done <<<"$rows"
   fi
 
@@ -137,7 +137,7 @@ while :; do
   frame+="${DIM} Ctrl+w — close${RESET}"$'\n\n'
 
   # One row per tab: the agent pane of each window (the list's own pane carries
-  # @cowork_sidebar=1 and is skipped).
+  # @qwen_code_tabs_sidebar=1 and is skipped).
   while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen sig changed; do
     if [ "$pane" = "$SELF_PANE" ]; then
       self_active=$active
@@ -150,7 +150,7 @@ while :; do
     # A tab we are looking at now counts as seen: its mark, if any, goes away.
     if [ "$active" = "1" ]; then
       if [ "${seen:-0}" != "$now" ]; then
-        tmux set-option -wq -t "$wid" @cowork_seen "$now" 2>/dev/null
+        tmux set-option -wq -t "$wid" @qwen_code_tabs_seen "$now" 2>/dev/null
         seen=$now
       fi
     fi
@@ -169,7 +169,7 @@ while :; do
         elif [ -z "${sig:-}" ]; then
           # Seen for the first time: nothing to report, its content is the baseline.
           if [ -z "${seen:-}" ]; then
-            tmux set-option -wq -t "$wid" @cowork_seen "$now" 2>/dev/null
+            tmux set-option -wq -t "$wid" @qwen_code_tabs_seen "$now" 2>/dev/null
             seen=$now
           fi
           changed=$seen
@@ -177,8 +177,8 @@ while :; do
           changed=$now
         fi
         sig=$fresh
-        tmux set-option -wq -t "$wid" @cowork_sig "$sig" 2>/dev/null
-        tmux set-option -wq -t "$wid" @cowork_changed "$changed" 2>/dev/null
+        tmux set-option -wq -t "$wid" @qwen_code_tabs_sig "$sig" 2>/dev/null
+        tmux set-option -wq -t "$wid" @qwen_code_tabs_changed "$changed" 2>/dev/null
       fi
     fi
 

@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# cowork-tabs — the engine behind the `cowork` command: agent sessions as tmux
+# qwen-code-tabs — the engine behind the `qwen-code-tabs` command: agent sessions as tmux
 # tabs, with a live session list on the left. Do not call it from PATH; use
-# `cowork` (installed to ~/.local/bin).
+# `qwen-code-tabs` (installed to ~/.local/bin).
 #
-#   cowork [dir]        open the directory, resuming its last session
-#   cowork new [dir]    start a fresh session tab
-#   cowork ls           list sessions
-#   cowork kill         close all sessions
-#   cowork info         show the resolved CLI, resume args and config path
-#   cowork config       edit the config file
-#   cowork repair       give a tab back its session list if it has none
-#   cowork reload       restart the session lists in place (after an update)
+#   qwen-code-tabs [dir]        open the directory, resuming its last session
+#   qwen-code-tabs new [dir]    start a fresh session tab
+#   qwen-code-tabs ls           list sessions
+#   qwen-code-tabs kill         close all sessions
+#   qwen-code-tabs info         show the resolved CLI, resume args and config path
+#   qwen-code-tabs config       edit the config file
+#   qwen-code-tabs repair       give a tab back its session list if it has none
+#   qwen-code-tabs reload       restart the session lists in place (after an update)
 #
 # Switching: Alt+1..9, or Ctrl+b n / Ctrl+b p.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-CONFIG_FILE="${COWORK_TABS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/cowork-tabs/config}"
+CONFIG_FILE="${QWEN_CODE_TABS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/qwen-code-tabs/config}"
 
-# The config file is plain shell: it may set any COWORK_* variable, and the
+# The config file is plain shell: it may set any QWEN_CODE_TABS_* variable, and the
 # environment still wins because the file uses ${VAR:-default} forms.
 if [ -f "$CONFIG_FILE" ]; then
   set +u
@@ -26,18 +26,18 @@ if [ -f "$CONFIG_FILE" ]; then
   set -u
 fi
 
-SESSION="${COWORK_TABS_SESSION:-cowork}"
-CLI="${COWORK_CLI:-qwen}"
+SESSION="${QWEN_CODE_TABS_SESSION:-qwen-code-tabs}"
+CLI="${QWEN_CODE_TABS_CLI:-qwen}"
 # Arguments that resume the previous session; used on the first launch only.
-if [ -z "${COWORK_START_ARGS+x}" ]; then
+if [ -z "${QWEN_CODE_TABS_START_ARGS+x}" ]; then
   START_ARGS="--continue"
 else
-  START_ARGS="$COWORK_START_ARGS"
+  START_ARGS="$QWEN_CODE_TABS_START_ARGS"
 fi
-DETACH="${COWORK_TABS_DETACH:-0}"
-SIDEBAR_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-21}"
-IDLE="${COWORK_TABS_IDLE:-5}"
-SIDEBAR_CMD="${COWORK_SIDEBAR_CMD:-$SCRIPT_DIR/cowork-sidebar}"
+DETACH="${QWEN_CODE_TABS_DETACH:-0}"
+SIDEBAR_WIDTH="${QWEN_CODE_TABS_SIDEBAR_WIDTH:-21}"
+IDLE="${QWEN_CODE_TABS_IDLE:-5}"
+SIDEBAR_CMD="${QWEN_CODE_TABS_SIDEBAR_CMD:-$SCRIPT_DIR/qwen-code-tabs-sidebar}"
 
 command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
 command -v tmux >/dev/null 2>&1 || { echo "tmux not found: brew install tmux" >&2; exit 1; }
@@ -74,13 +74,13 @@ new_tab() {
   # A CLI that is not on PATH would open a tab whose agent dies at once: say so
   # here, before any window is made.
   if ! command -v "${CLI_CMD[0]}" >/dev/null 2>&1; then
-    echo "cowork: CLI not found: ${CLI_CMD[0]}" >&2
+    echo "qwen-code-tabs: CLI not found: ${CLI_CMD[0]}" >&2
     for arg in qwen claude codex b24-cowork-code-cli; do
       if [ "$arg" != "${CLI_CMD[0]}" ] && command -v "$arg" >/dev/null 2>&1; then
-        echo "cowork: found in PATH: $arg" >&2
+        echo "qwen-code-tabs: found in PATH: $arg" >&2
       fi
     done
-    echo "cowork: set COWORK_CLI and COWORK_START_ARGS in $CONFIG_FILE (cowork config)" >&2
+    echo "qwen-code-tabs: set QWEN_CODE_TABS_CLI and QWEN_CODE_TABS_START_ARGS in $CONFIG_FILE (qwen-code-tabs config)" >&2
     exit 1
   fi
   # Drop resume arguments inherited through the environment, so they are added
@@ -107,12 +107,12 @@ new_tab() {
   # (✖) instead of it vanishing; Ctrl+w closes it.
   tmux set-option -w -t "$win" remain-on-exit on
   sidebar_pane=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$agent_pane" -c "$dir" \
-    -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
-    -e "COWORK_TABS_IDLE=$IDLE" \
+    -e "QWEN_CODE_TABS_SESSION=$SESSION" -e "QWEN_CODE_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
+    -e "QWEN_CODE_TABS_IDLE=$IDLE" \
     -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD")
   # The list is display only: read nothing from the keyboard, never take the
   # cursor, and stay out of the way of Alt+arrows.
-  tmux set-option -p -t "$sidebar_pane" @cowork_sidebar 1
+  tmux set-option -p -t "$sidebar_pane" @qwen_code_tabs_sidebar 1
   tmux select-pane -t "$agent_pane"
   tmux select-pane -d -t "$sidebar_pane"
 }
@@ -123,7 +123,7 @@ new_tab() {
 # layout is the same however the tab came to be.
 ensure_sidebar() {
   local win=$1 dir last pane sidebar
-  if tmux list-panes -t "$win" -F '#{@cowork_sidebar}' 2>/dev/null | grep -qx 1; then
+  if tmux list-panes -t "$win" -F '#{@qwen_code_tabs_sidebar}' 2>/dev/null | grep -qx 1; then
     return 0
   fi
   dir=$(tmux display-message -p -t "$win" '#{pane_current_path}' 2>/dev/null) || dir=''
@@ -139,12 +139,12 @@ ensure_sidebar() {
   done < <(tmux list-panes -t "$win" -F '#{pane_id}' 2>/dev/null)
   [ -n "$last" ] || return 0
   sidebar=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$last" -c "$dir" \
-    -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
-    -e "COWORK_TABS_IDLE=$IDLE" \
+    -e "QWEN_CODE_TABS_SESSION=$SESSION" -e "QWEN_CODE_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
+    -e "QWEN_CODE_TABS_IDLE=$IDLE" \
     -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD" 2>/dev/null) || return 0
   [ -n "$sidebar" ] || return 0
   tmux set-option -w -t "$win" remain-on-exit on 2>/dev/null || true
-  tmux set-option -p -t "$sidebar" @cowork_sidebar 1
+  tmux set-option -p -t "$sidebar" @qwen_code_tabs_sidebar 1
   tmux select-pane -t "$last" 2>/dev/null || true
   tmux select-pane -d -t "$sidebar" 2>/dev/null || true
 }
@@ -153,7 +153,7 @@ ensure_sidebars() {
   local win sb dead rows done_wins
   exists || return 0
   # One call tells which tabs already have a list; only the others are repaired.
-  rows=$(tmux list-panes -s -t "=$SESSION" -F '#{window_id}|#{@cowork_sidebar}|#{pane_dead}' 2>/dev/null) || return 0
+  rows=$(tmux list-panes -s -t "=$SESSION" -F '#{window_id}|#{@qwen_code_tabs_sidebar}|#{pane_dead}' 2>/dev/null) || return 0
   [ -n "$rows" ] || return 0
   done_wins=' '
   while IFS='|' read -r win sb dead; do
@@ -185,10 +185,10 @@ reload_sidebars() {
     dir=$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null) || dir=''
     [ -n "$dir" ] && [ -d "$dir" ] || dir=$HOME
     tmux respawn-pane -k -t "$pane" -c "$dir" \
-      -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
-      -e "COWORK_TABS_IDLE=$IDLE" \
+      -e "QWEN_CODE_TABS_SESSION=$SESSION" -e "QWEN_CODE_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
+      -e "QWEN_CODE_TABS_IDLE=$IDLE" \
       -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD" 2>/dev/null || true
-  done < <(tmux list-panes -s -t "=$SESSION" -F '#{pane_id}|#{@cowork_sidebar}' 2>/dev/null | awk -F'|' '$2=="1"')
+  done < <(tmux list-panes -s -t "=$SESSION" -F '#{pane_id}|#{@qwen_code_tabs_sidebar}' 2>/dev/null | awk -F'|' '$2=="1"')
 }
 
 case "$cmd" in
@@ -205,22 +205,22 @@ case "$cmd" in
     ;;
   config|edit)
     mkdir -p "$(dirname "$CONFIG_FILE")"
-    [ -f "$CONFIG_FILE" ] || printf '%s\n' "# cowork-tabs config" >"$CONFIG_FILE"
+    [ -f "$CONFIG_FILE" ] || printf '%s\n' "# qwen-code-tabs config" >"$CONFIG_FILE"
     exec "${EDITOR:-vi}" "$CONFIG_FILE"
     ;;
   ls|list)
-    exists || { echo "no sessions: cowork [dir]"; exit 0; }
+    exists || { echo "no sessions: qwen-code-tabs [dir]"; exit 0; }
     tmux list-windows -t "=$SESSION" -F '#{window_index}  #{window_name}  #{pane_current_path}#{?window_active,  <-,}'
     exit 0
     ;;
   repair|fix)
-    exists || { echo "no sessions: cowork [dir]"; exit 0; }
+    exists || { echo "no sessions: qwen-code-tabs [dir]"; exit 0; }
     ensure_sidebars
     echo "every tab of '$SESSION' has its list"
     exit 0
     ;;
   reload)
-    exists || { echo "no sessions: cowork [dir]"; exit 0; }
+    exists || { echo "no sessions: qwen-code-tabs [dir]"; exit 0; }
     reload_sidebars
     echo "session lists restarted in '$SESSION'"
     exit 0
@@ -250,7 +250,7 @@ if [ "$#" -gt 0 ]; then
 fi
 
 if exists; then
-  echo "session '$SESSION' is already open — attaching (new tab: cowork new [dir])"
+  echo "session '$SESSION' is already open — attaching (new tab: qwen-code-tabs new [dir])"
   attach
   exit 0
 fi

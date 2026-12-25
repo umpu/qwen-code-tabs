@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # helpers.sh — shared setup for tests/run.sh. Sourced, never executed directly.
 # Bash 3.2 compatible (macOS /bin/bash). Everything runs on a private tmux
-# socket, so the user's sessions (including "cowork") are never addressed.
+# socket, so the user's sessions (including "qwen-code-tabs") are never addressed.
 
 set -u
 
 : "${ROOT:?ROOT must be set before sourcing helpers.sh}"
-SIDEBAR="$ROOT/lib/cowork-sidebar"
-LAUNCHER="$ROOT/lib/cowork-tabs"
+SIDEBAR="$ROOT/lib/qwen-code-tabs-sidebar"
+LAUNCHER="$ROOT/lib/qwen-code-tabs"
 
 case ":$PATH:" in
   *":/opt/homebrew/bin:"*) ;;
@@ -16,7 +16,7 @@ esac
 PATH="/usr/sbin:/sbin:$PATH"
 export PATH
 
-PREFIX="test-cowork-$$"
+PREFIX="test-qwen-code-tabs-$$"
 SOCK="/tmp/${PREFIX}.sock"
 _tmpbase=${TMPDIR:-/tmp}
 _tmpbase=${_tmpbase%/}
@@ -29,11 +29,11 @@ HOME_T="$WORK/home"
 mkdir -p "$HOME_T/proj-a" "$HOME_T/proj-b"
 export HOME="$HOME_T"
 
-# Drop the caller's tmux/cowork state: tests must not see the user's session.
+# Drop the caller's tmux/qwen-code-tabs state: tests must not see the user's session.
 unset TMUX TMUX_PANE
-unset COWORK_TABS_CONFIG COWORK_TABS_SESSION COWORK_TABS_SIDEBAR_WIDTH \
-      COWORK_TABS_IDLE COWORK_CLI COWORK_START_ARGS COWORK_SIDEBAR_CMD \
-      COWORK_TABS_DETACH COWORK_LIB
+unset QWEN_CODE_TABS_CONFIG QWEN_CODE_TABS_SESSION QWEN_CODE_TABS_SIDEBAR_WIDTH \
+      QWEN_CODE_TABS_IDLE QWEN_CODE_TABS_CLI QWEN_CODE_TABS_START_ARGS QWEN_CODE_TABS_SIDEBAR_CMD \
+      QWEN_CODE_TABS_DETACH QWEN_CODE_TABS_LIB
 # Bare `tmux` calls point at the private socket too.
 export TMUX="$SOCK,1,0"
 
@@ -81,18 +81,18 @@ setup_private_server() {
 }
 
 # split_sidebar <session> <window-id> <dir> <delay>
-# Adds the 21-column list pane on the left, marked @cowork_sidebar=1.
+# Adds the 21-column list pane on the left, marked @qwen_code_tabs_sidebar=1.
 # Sets NEW_AGENT and NEW_SIDEBAR; leaves focus on the agent pane.
 split_sidebar() {
   local s=$1 win=$2 dir=$3 delay=$4 agent sidebar
   agent=$(tm list-panes -t "$win" -F '#{pane_id}' | head -1)
   tm set-option -w -t "$win" remain-on-exit on >/dev/null 2>&1 || true
   sidebar=$(tm split-window -hb -P -F '#{pane_id}' -l 21 -t "$agent" -c "$dir" \
-    -e "COWORK_TABS_SESSION=$s" \
-    -e "COWORK_TABS_SIDEBAR_WIDTH=21" \
-    -e "COWORK_TABS_IDLE=5" \
+    -e "QWEN_CODE_TABS_SESSION=$s" \
+    -e "QWEN_CODE_TABS_SIDEBAR_WIDTH=21" \
+    -e "QWEN_CODE_TABS_IDLE=5" \
     -- sh -c "sleep $delay; exec \"\$0\" </dev/null" "$SIDEBAR") || return 1
-  tm set-option -p -t "$sidebar" @cowork_sidebar 1
+  tm set-option -p -t "$sidebar" @qwen_code_tabs_sidebar 1
   tm select-pane -t "$agent" 2>/dev/null || true
   tm select-pane -d -t "$sidebar" 2>/dev/null || true
   NEW_AGENT=$agent
@@ -101,7 +101,7 @@ split_sidebar() {
 }
 
 # new_tab_session <session> <dir> <delay> <agent command...>
-# A cowork-like tab: agent pane on the right, sidebar pane on the left.
+# A qwen-code-tabs-like tab: agent pane on the right, sidebar pane on the left.
 new_tab_session() {
   local s=$1 dir=$2 delay=$3 win
   shift 3

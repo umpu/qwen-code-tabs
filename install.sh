@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# install.sh — installs `cowork`: tmux tabs for terminal agent CLIs.
+# install.sh — installs `qwen-code-tabs`: tmux tabs for terminal agent CLIs.
 #
 #   ./install.sh              install into ~/.local and hook ~/.tmux.conf
 #   PREFIX=/somewhere ./install.sh
 #
-# Uninstall: remove ~/.local/lib/cowork, ~/.local/bin/cowork and the
-# cowork-tabs block from ~/.tmux.conf.
+# Uninstall: remove ~/.local/lib/qwen-code-tabs, ~/.local/bin/qwen-code-tabs and the
+# qwen-code-tabs block from ~/.tmux.conf.
 set -euo pipefail
 
 PREFIX="${PREFIX:-$HOME/.local}"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-LIB_DIR="$PREFIX/lib/cowork"
+LIB_DIR="$PREFIX/lib/qwen-code-tabs"
 BIN_DIR="$PREFIX/bin"
 TMUX_CONF="$HOME/.tmux.conf"
-BEGIN_MARK="# >>> cowork-tabs >>>"
-END_MARK="# <<< cowork-tabs <<<"
+BEGIN_MARK="# >>> qwen-code-tabs >>>"
+END_MARK="# <<< qwen-code-tabs <<<"
 
 command -v tmux >/dev/null 2>&1 || echo "warning: tmux not found — install it first (brew install tmux)"
 # The sidebar and the launcher need list-panes -s, the @-prefixed pane options
@@ -28,45 +28,45 @@ if command -v tmux >/dev/null 2>&1; then
 fi
 
 mkdir -p "$LIB_DIR" "$BIN_DIR"
-install -m 0755 "$SRC/lib/cowork-tabs" "$LIB_DIR/cowork-tabs"
-install -m 0755 "$SRC/lib/cowork-sidebar" "$LIB_DIR/cowork-sidebar"
-install -m 0755 "$SRC/lib/cowork-pane" "$LIB_DIR/cowork-pane"
-install -m 0755 "$SRC/bin/cowork" "$BIN_DIR/cowork"
-install -m 0644 "$SRC/tmux/cowork-tabs.conf" "$LIB_DIR/cowork-tabs.conf"
+install -m 0755 "$SRC/lib/qwen-code-tabs" "$LIB_DIR/qwen-code-tabs"
+install -m 0755 "$SRC/lib/qwen-code-tabs-sidebar" "$LIB_DIR/qwen-code-tabs-sidebar"
+install -m 0755 "$SRC/lib/qwen-code-tabs-pane" "$LIB_DIR/qwen-code-tabs-pane"
+install -m 0755 "$SRC/bin/qwen-code-tabs" "$BIN_DIR/qwen-code-tabs"
+install -m 0644 "$SRC/tmux/qwen-code-tabs.conf" "$LIB_DIR/qwen-code-tabs.conf"
 
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cowork-tabs"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/qwen-code-tabs"
 CONFIG_FILE="$CONFIG_DIR/config"
 mkdir -p "$CONFIG_DIR"
 if [ -f "$CONFIG_FILE" ]; then
   echo "config kept: $CONFIG_FILE"
 else
   cat >"$CONFIG_FILE" <<'CFG'
-# cowork-tabs configuration. Sourced by the `cowork` command as plain shell.
+# qwen-code-tabs configuration. Sourced by the `qwen-code-tabs` command as plain shell.
 # Environment variables win over this file.
 
 # Agent CLI to run: qwen is the Qwen Code CLI (default).
-COWORK_CLI="${COWORK_CLI:-qwen}"
+QWEN_CODE_TABS_CLI="${QWEN_CODE_TABS_CLI:-qwen}"
 
 # Arguments that resume the previous session; first launch only.
 # Set to an empty string if your CLI has no resume flag.
-if [ -z "${COWORK_START_ARGS+x}" ]; then COWORK_START_ARGS="--continue"; fi
+if [ -z "${QWEN_CODE_TABS_START_ARGS+x}" ]; then QWEN_CODE_TABS_START_ARGS="--continue"; fi
 
 # tmux session name and sidebar width in columns.
-# COWORK_TABS_SESSION="${COWORK_TABS_SESSION:-cowork}"
-# COWORK_TABS_SIDEBAR_WIDTH="${COWORK_TABS_SIDEBAR_WIDTH:-21}"
-# COWORK_TABS_IDLE="${COWORK_TABS_IDLE:-5}"
+# QWEN_CODE_TABS_SESSION="${QWEN_CODE_TABS_SESSION:-qwen-code-tabs}"
+# QWEN_CODE_TABS_SIDEBAR_WIDTH="${QWEN_CODE_TABS_SIDEBAR_WIDTH:-21}"
+# QWEN_CODE_TABS_IDLE="${QWEN_CODE_TABS_IDLE:-5}"
 
 # Other CLIs, one line at a time:
-#   COWORK_CLI="${COWORK_CLI:-claude}"
-#   COWORK_CLI="${COWORK_CLI:-codex}"
-#   COWORK_CLI="${COWORK_CLI:-b24-cowork-code-cli}"
+#   QWEN_CODE_TABS_CLI="${QWEN_CODE_TABS_CLI:-claude}"
+#   QWEN_CODE_TABS_CLI="${QWEN_CODE_TABS_CLI:-codex}"
+#   QWEN_CODE_TABS_CLI="${QWEN_CODE_TABS_CLI:-b24-cowork-code-cli}"
 CFG
   echo "config created: $CONFIG_FILE"
 fi
 
 touch "$TMUX_CONF"
 if grep -qF "$BEGIN_MARK" "$TMUX_CONF"; then
-  echo "tmux config already includes cowork-tabs"
+  echo "tmux config already includes qwen-code-tabs"
 else
   # Keep the file the user had before the block is appended to it.
   if [ -s "$TMUX_CONF" ]; then
@@ -75,7 +75,7 @@ else
   {
     echo ""
     echo "$BEGIN_MARK"
-    echo "source-file \"$LIB_DIR/cowork-tabs.conf\""
+    echo "source-file \"$LIB_DIR/qwen-code-tabs.conf\""
     echo "$END_MARK"
   } >>"$TMUX_CONF"
   echo "tmux config updated: $TMUX_CONF"
@@ -88,4 +88,4 @@ case ":$PATH:" in
 esac
 
 echo "installed to $LIB_DIR"
-echo "start with: cowork"
+echo "start with: qwen-code-tabs"

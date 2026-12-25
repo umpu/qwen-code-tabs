@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# cowork-pane — Alt+arrow pane switching that skips the session list.
+# qwen-code-tabs-pane — Alt+arrow pane switching that skips the session list.
 #
-#   cowork-pane <pane-id> L|R|U|D
+#   qwen-code-tabs-pane <pane-id> L|R|U|D
 #
-# The list pane is marked with the pane option @cowork_sidebar=1. A disabled
+# The list pane is marked with the pane option @qwen_code_tabs_sidebar=1. A disabled
 # pane still takes part in keyboard pane switching, so focus that would land in
 # the list is handed back to the pane the key was pressed in.
 set -uo pipefail
@@ -17,7 +17,7 @@ dir=${2:-L}
 win=$(tmux display -p -t "$start" '#{window_id}' 2>/dev/null) || exit 0
 tmux select-pane -t "$start" -"$dir" 2>/dev/null || exit 0
 # Where the focus landed and whether that pane is the list, in one call.
-now=$(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_active}|#{@cowork_sidebar}' 2>/dev/null \
+now=$(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_active}|#{@qwen_code_tabs_sidebar}' 2>/dev/null \
   | awk -F'|' '$2=="1"{print $3; exit}')
 [ -n "$now" ] || exit 0
 
