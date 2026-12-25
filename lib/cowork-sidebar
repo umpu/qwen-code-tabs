@@ -61,72 +61,37 @@ process_path() {
   printf '%s\n' "$path"
 }
 
-# Both panes of a tab in one call. The fields are separated by "|" so that an
-# unset option (an empty field) does not shift the rest of the line.
-panes_of() {
-  tmux list-panes -t "$1" -F '#{pane_id}|#{@cowork_sidebar}|#{pane_pid}|#{pane_dead}|#{pane_current_path}|#{pane_width}' 2>/dev/null
+# Everything the list shows comes from one call: every pane of the session with
+# its window's state. The fields are separated by "|" so that an unset option
+# (an empty field) does not shift the rest of the line.
+session_panes() {
+  tmux list-panes -s -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}|#{pane_id}|#{@cowork_sidebar}|#{pane_pid}|#{pane_dead}|#{pane_current_path}|#{pane_width}|#{window_activity}|#{window_activity_flag}' 2>/dev/null
 }
 
 # A tab asks for attention when its agent finished its turn: it printed something
-# while you were on another tab and has been quiet ever since. The last screen,
-# the time of the last change and "output not seen yet" live in the window
-# options @cowork_screen, @cowork_changed and @cowork_dirty. Echoes 1 while the
-# tab is waiting for you.
-track() {
-  local wid=$1 active=$2 pane=$3 dead=$4 screen prev now changed dirty k v c1 c2
-  now=$(date +%s)
-  prev='' changed='' dirty=''
-  while IFS=' ' read -r k v; do
-    case $k in
-      @cowork_screen) prev=${v//\"/} ;;
-      @cowork_changed) changed=${v//\"/} ;;
-      @cowork_dirty) dirty=${v//\"/} ;;
-    esac
-  done < <(tmux show-options -wq -t "$wid" 2>/dev/null)
-
-  # A pane kept after its agent exited never prints again: no need to look.
-  if [ "$dead" != "1" ]; then
-    read -r c1 c2 _ <<< "$(tmux capture-pane -p -t "$pane" 2>/dev/null | cksum)"
-    screen="$c1-$c2"
-    if [ -n "$c1" ] && [ "$screen" != "$prev" ]; then
-      tmux set-option -wq -t "$wid" @cowork_screen "$screen" \
-        \; set-option -wq -t "$wid" @cowork_changed "$now" 2>/dev/null
-      # A tab seen for the first time has no baseline: record it, do not flag it.
-      [ -n "$prev" ] && [ "$active" != "1" ] && tmux set-option -wq -t "$wid" @cowork_dirty 1 2>/dev/null
-    fi
-  fi
-  if [ "$active" = "1" ]; then
-    tmux set-option -wu -t "$wid" @cowork_dirty 2>/dev/null
-    return 0
-  fi
-  [ "$dirty" = "1" ] || return 0
-  [ -n "$changed" ] || return 0
-  # Still printing: not waiting for you yet.
-  [ $((now - changed)) -ge "$IDLE" ] && printf '1\n'
-  return 0
-}
+# while you were on another tab and has been quiet ever since. tmux already
+# tracks both halves of that — the activity flag (set by output in a window you
+# are not looking at, cleared when you switch there) and the timestamp of the
+# last output — so the list keeps no state of its own and needs no capture.
 
 # Redrawing the whole pane every second makes the terminal re-rasterise every
 # update even when nothing changed. Keep the last frame and print only when it
 # differs; paint in place instead of clearing the screen first.
 PREV=''
 prev=()
+# The resolved directory per pane: the lsof lookup runs when the pane's reported
+# directory changes, not on every tick.
+seen_cwd=()
+seen_path=()
 
 while :; do
-  tmux has-session -t "=$SESSION" 2>/dev/null || exit 0
+  # One call per tick, whatever the number of tabs.
+  rows=$(session_panes) || exit 0
+  [ -n "$rows" ] || exit 0
+  if [ -n "${EPOCHSECONDS-}" ]; then now=$EPOCHSECONDS; else now=$(date +%s); fi
 
-  # Only the list of the visible tab is drawn and tracked: the other tabs would
-  # repeat the same frames and the same captures every second.
-  if [ -n "$SELF_PANE" ]; then
-    read -r self_active self_width <<< "$(tmux display-message -p -t "$SELF_PANE" '#{window_active} #{pane_width}' 2>/dev/null)"
-    if [ "$self_active" = "0" ]; then
-      sleep 1
-      continue
-    fi
-    # The pane width is fixed: tmux scales panes proportionally when the window is
-    # resized, so pull it back to the configured width.
-    [ "$self_width" = "$TARGET_WIDTH" ] || tmux resize-pane -t "$SELF_PANE" -x "$TARGET_WIDTH" 2>/dev/null || true
-  fi
+  self_active=''
+  self_width=''
 
   frame=''
   frame+="${BOLD} Sessions${RESET}"$'\n'
@@ -137,28 +102,39 @@ while :; do
   frame+="${DIM} ${YEL}●${DIM} waits for you${RESET}"$'\n'
   frame+="${DIM} ${RED}✖${DIM} ended${RESET}"$'\n\n'
 
-  while IFS='|' read -r idx active name wid; do
-    # The agent pane, not whichever pane happens to be active: the list pane's
-    # own directory is the one the tab was opened in.
-    agent='' apid='' adead='' acwd=''
-    while IFS='|' read -r pane sb pid dead cwd _w; do
-      [ "$sb" = "1" ] && continue
-      agent=$pane apid=$pid adead=$dead acwd=$cwd
-      break
-    done < <(panes_of "$wid")
-    [ -n "$agent" ] || continue
+  # One row per tab: the agent pane of each window (the list's own pane carries
+  # @cowork_sidebar=1 and is skipped).
+  while IFS='|' read -r idx active name wid pane sb pid dead cwd width act flag; do
+    if [ "$pane" = "$SELF_PANE" ]; then
+      self_active=$active
+      self_width=$width
+      continue
+    fi
+    [ "$sb" = "1" ] && continue
+    [ -n "$pane" ] || continue
 
-    path=$(process_path "$apid")
-    [ -n "$path" ] && [ -d "$path" ] || path=$acwd
-    # Keep the tab name on the directory the agent is actually in.
+    # The name follows the directory the agent works in. A wrapper that re-execs
+    # its child reports the wrapper's own directory through pane_current_path, so
+    # the real one is resolved with lsof — but only when the reported directory
+    # changed, not on every tick.
+    key=${pane#%}
+    if [ "$cwd" != "${seen_cwd[key]-}" ]; then
+      path=$(process_path "$pid")
+      [ -n "$path" ] && [ -d "$path" ] || path=$cwd
+      seen_cwd[key]=$cwd
+      seen_path[key]=$path
+    else
+      path=${seen_path[key]-$cwd}
+    fi
+
     base=${path##*/}
     if [ -n "$base" ] && [ "$base" != "$name" ]; then
       tmux rename-window -t "$wid" -- "$base" 2>/dev/null && name=$base
     fi
-    att=$(track "$wid" "$active" "$agent" "$adead")
-    if [ "$adead" = "1" ]; then
+
+    if [ "$dead" = "1" ]; then
       mark="${RED}✖${RESET}"
-    elif [ "$att" = "1" ]; then
+    elif [ "$active" = "0" ] && [ "$flag" = "1" ] && [ $((now - act)) -ge "$IDLE" ]; then
       mark="${YEL}●${RESET}"
     else
       mark=" "
@@ -171,7 +147,19 @@ while :; do
     short="${path/#$HOME/~}"
     if [ "${#short}" -gt 15 ]; then short="…${short: -14}"; fi
     frame+="${DIM}     ${short}${RESET}"$'\n'
-  done < <(tmux list-windows -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}' 2>/dev/null)
+  done <<<"$rows"
+
+  # Only the visible tab draws: the lists of the other tabs would repeat the same
+  # frame and the same lookups every second.
+  if [ -n "$SELF_PANE" ]; then
+    if [ "$self_active" = "0" ]; then
+      sleep 1
+      continue
+    fi
+    # The pane width is fixed: tmux scales panes proportionally when the window is
+    # resized, so pull it back to the configured width.
+    [ "$self_width" = "$TARGET_WIDTH" ] || tmux resize-pane -t "$SELF_PANE" -x "$TARGET_WIDTH" 2>/dev/null || true
+  fi
 
   if [ "$frame" != "$PREV" ]; then
     # Only the rows that actually changed are rewritten, each at its own row:
@@ -181,16 +169,16 @@ while :; do
     cur=()
     while IFS= read -r line; do cur[${#cur[@]}]="$line"; done <<<"$body"
     out=''
-    rows=${#cur[@]}
+    nrows=${#cur[@]}
     i=0
-    while [ "$i" -lt "$rows" ]; do
+    while [ "$i" -lt "$nrows" ]; do
       if [ "${cur[i]}" != "${prev[i]-}" ]; then
         out+=$'\033['"$((i + 1))"$';1H'"${cur[i]}"$'\033[K'
       fi
       i=$((i + 1))
     done
-    if [ "$rows" -lt "${#prev[@]}" ]; then
-      out+=$'\033['"$((rows + 1))"$';1H'$'\033[J'
+    if [ "$nrows" -lt "${#prev[@]}" ]; then
+      out+=$'\033['"$((nrows + 1))"$';1H'$'\033[J'
     fi
     [ -n "$out" ] && printf '%s' "$out"
     prev=("${cur[@]}")
