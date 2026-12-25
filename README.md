@@ -23,9 +23,15 @@ config and never overwrites `~/.config/cowork-tabs/config`.
 cowork            # open the directory, resuming its last session
 cowork new        # new tab with a fresh session
 cowork ls         # list sessions
+cowork repair     # give a tab back its session list if it has none
 cowork kill       # close every tab
 cowork info       # which CLI and flags are in use
 ```
+
+Every tab created by `cowork` gets both panes. A tab made some other way — by
+hand with `tmux new-window`, by a wrapper that drives tmux itself, or one whose
+list process died — is repaired on the next `cowork`, and immediately with
+`cowork repair`.
 
 | Key | Action |
 | --- | --- |

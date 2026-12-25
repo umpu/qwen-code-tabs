@@ -9,6 +9,7 @@
 #   cowork kill         close all sessions
 #   cowork info         show the resolved CLI, resume args and config path
 #   cowork config       edit the config file
+#   cowork repair       give a tab back its session list if it has none
 #
 # Switching: Alt+1..9, Alt+j / Alt+k, or Ctrl+b n / Ctrl+b p.
 set -euo pipefail
@@ -50,6 +51,9 @@ fi
 exists() { tmux has-session -t "=$SESSION" 2>/dev/null; }
 
 attach() {
+  # A tab may have lost its list (made by hand, or the list process died):
+  # restore it before the user lands in the tab.
+  ensure_sidebars
   if [ "$DETACH" = "1" ]; then
     echo "tmux session '$SESSION' is ready: tmux attach -t $SESSION"
     return
@@ -100,10 +104,51 @@ new_tab() {
   tmux select-pane -d -t "$sidebar_pane"
 }
 
+# A tab is the agent pane and the list. A tab made by hand (`tmux new-window`,
+# a wrapper that drives tmux itself, a restored session) has no list, and a tab
+# whose list process died keeps a dead pane. Give every tab a list again, so the
+# layout is the same however the tab came to be.
+ensure_sidebar() {
+  local win=$1 dir last pane sidebar
+  if tmux list-panes -t "$win" -F '#{@cowork_sidebar}' 2>/dev/null | grep -qx 1; then
+    return 0
+  fi
+  dir=$(tmux display-message -p -t "$win" '#{pane_current_path}' 2>/dev/null) || dir=''
+  [ -n "$dir" ] && [ -d "$dir" ] || dir=$HOME
+  # Split the rightmost live pane, then hand the cursor back to it.
+  last=''
+  while read -r pane; do
+    [ -n "$pane" ] || continue
+    if tmux display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null | grep -qx 1; then
+      continue
+    fi
+    last=$pane
+  done < <(tmux list-panes -t "$win" -F '#{pane_id}' 2>/dev/null)
+  [ -n "$last" ] || return 0
+  sidebar=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$last" -c "$dir" \
+    -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
+    -e "COWORK_TABS_IDLE=$IDLE" \
+    -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD" 2>/dev/null) || return 0
+  [ -n "$sidebar" ] || return 0
+  tmux set-option -w -t "$win" remain-on-exit on 2>/dev/null || true
+  tmux set-option -p -t "$sidebar" @cowork_sidebar 1
+  tmux select-pane -t "$last" 2>/dev/null || true
+  tmux select-pane -d -t "$sidebar" 2>/dev/null || true
+}
+
+ensure_sidebars() {
+  local win
+  exists || return 0
+  while read -r win; do
+    [ -n "$win" ] || continue
+    ensure_sidebar "$win"
+  done < <(tmux list-windows -t "=$SESSION" -F '#{window_id}' 2>/dev/null)
+}
+
 cmd="${1:-}"
 case "$cmd" in
   -h|--help|help)
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
   info|where)
@@ -121,6 +166,12 @@ case "$cmd" in
   ls|list)
     exists || { echo "no sessions: cowork [dir]"; exit 0; }
     tmux list-windows -t "=$SESSION" -F '#{window_index}  #{window_name}  #{pane_current_path}#{?window_active,  <-,}'
+    exit 0
+    ;;
+  repair|fix)
+    exists || { echo "no sessions: cowork [dir]"; exit 0; }
+    ensure_sidebars
+    echo "every tab of '$SESSION' has its list"
     exit 0
     ;;
   kill)
