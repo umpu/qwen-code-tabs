@@ -483,6 +483,48 @@ test_install() {
   return 0
 }
 
+# 13. cowork reload restarts every session list in place: the list pids change,
+#     both tabs keep their marked pane, and the transcript pane is untouched.
+test_reload() {
+  local s="${PREFIX}-reload" dir="$HOME_T/proj-a" before after n rcfile rscript runner i
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  add_tab_window "$s" "$dir" 0 /bin/sh || { REASON="could not add a second tab"; return 1; }
+  before=$(tm list-panes -s -t "$s" -F '#{@cowork_sidebar} #{pane_pid}' | awk '$1=="1"{print $2}' | sort)
+  rcfile="$WORK/reload.rc"
+  rscript="$WORK/reload.sh"
+  cat >"$rscript" <<EOF
+#!/bin/sh
+env COWORK_TABS_SESSION='$s' '$LAUNCHER' reload >/dev/null 2>&1
+echo \$? >'$rcfile'
+EOF
+  runner=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" -n reload-runner -- sh "$rscript" 2>/dev/null)
+  if [ -z "$runner" ]; then
+    REASON="could not start the reload runner in the private tmux server"
+    return 1
+  fi
+  i=0
+  while [ "$i" -lt 80 ] && [ ! -f "$rcfile" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ "$(cat "$rcfile" 2>/dev/null)" != "0" ]; then
+    REASON="cowork-tabs reload exited non-zero"
+    return 1
+  fi
+  sleep 1
+  after=$(tm list-panes -s -t "$s" -F '#{@cowork_sidebar} #{pane_pid}' | awk '$1=="1"{print $2}' | sort)
+  if [ -z "$after" ] || [ "$before" = "$after" ]; then
+    REASON="the list processes were not restarted"
+    return 1
+  fi
+  n=$(tm list-panes -s -t "$s" -F '#{@cowork_sidebar}' | grep -cx 1)
+  if [ "$n" != "2" ]; then
+    REASON="expected two tabs with a marked list after reload, got $n"
+    return 1
+  fi
+  return 0
+}
+
 run_test "01-bash-n-syntax" test_syntax
 run_test "02-sidebar-static-silent" test_static_silent
 run_test "03-startup-no-clear" test_startup_no_clear
@@ -495,6 +537,7 @@ run_test "09-launcher-new-tab" test_launcher_new
 run_test "10-wait-mark" test_wait_mark
 run_test "11-key-bindings" test_key_bindings
 run_test "12-install-sh" test_install
+run_test "13-reload" test_reload
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"

@@ -10,6 +10,7 @@
 #   cowork info         show the resolved CLI, resume args and config path
 #   cowork config       edit the config file
 #   cowork repair       give a tab back its session list if it has none
+#   cowork reload       restart the session lists in place (after an update)
 #
 # Switching: Alt+1..9, Alt+j / Alt+k, or Ctrl+b n / Ctrl+b p.
 set -euo pipefail
@@ -163,9 +164,23 @@ ensure_sidebars() {
 }
 
 cmd="${1:-}"
+reload_sidebars() {
+  local pane dir
+  exists || return 0
+  while IFS='|' read -r pane _; do
+    [ -n "$pane" ] || continue
+    dir=$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null) || dir=''
+    [ -n "$dir" ] && [ -d "$dir" ] || dir=$HOME
+    tmux respawn-pane -k -t "$pane" -c "$dir" \
+      -e "COWORK_TABS_SESSION=$SESSION" -e "COWORK_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
+      -e "COWORK_TABS_IDLE=$IDLE" \
+      -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD" 2>/dev/null || true
+  done < <(tmux list-panes -s -t "=$SESSION" -F '#{pane_id}|#{@cowork_sidebar}' 2>/dev/null | awk -F'|' '$2=="1"')
+}
+
 case "$cmd" in
   -h|--help|help)
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
   info|where)
@@ -189,6 +204,12 @@ case "$cmd" in
     exists || { echo "no sessions: cowork [dir]"; exit 0; }
     ensure_sidebars
     echo "every tab of '$SESSION' has its list"
+    exit 0
+    ;;
+  reload)
+    exists || { echo "no sessions: cowork [dir]"; exit 0; }
+    reload_sidebars
+    echo "session lists restarted in '$SESSION'"
     exit 0
     ;;
   kill)

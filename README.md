@@ -24,9 +24,14 @@ cowork            # open the directory, resuming its last session
 cowork new        # new tab with a fresh session
 cowork ls         # list sessions
 cowork repair     # give a tab back its session list if it has none
+cowork reload     # restart the session lists in place (after an update)
 cowork kill       # close every tab
 cowork info       # which CLI and flags are in use
 ```
+
+After `git pull && ./install.sh`, the lists that are already running keep the old
+code until they restart: `cowork reload` does that without touching the agent
+panes or the conversation.
 
 Every tab created by `cowork` gets both panes. A tab made some other way — by
 hand with `tmux new-window`, by a wrapper that drives tmux itself, or one whose
@@ -163,13 +168,14 @@ wc -c </tmp/sidebar.out      # 0
 ./tests/run.sh
 ```
 
-Twelve checks against a private tmux socket — your own sessions are never
+Thirteen checks against a private tmux socket — your own sessions are never
 addressed: shell syntax, the list writes nothing while nothing changes, no
 full-screen clear, the frame contents and the active-tab highlight, the width
 being restored after a resize, a redraw on a tab switch, hidden tabs staying
 silent, the `✖` and `●` marks, `cowork-tabs new` in an isolated `HOME`, the key
-bindings the shipped tmux config defines, and `install.sh` in an isolated
-`PREFIX`/`HOME` (twice, to prove it stays idempotent).
+bindings the shipped tmux config defines, `install.sh` in an isolated
+`PREFIX`/`HOME` (twice, to prove it stays idempotent), and `cowork reload`
+restarting the running lists in place.
 
 </details>
 
