@@ -17,6 +17,15 @@ BEGIN_MARK="# >>> cowork-tabs >>>"
 END_MARK="# <<< cowork-tabs <<<"
 
 command -v tmux >/dev/null 2>&1 || echo "warning: tmux not found — install it first (brew install tmux)"
+# The sidebar and the launcher need list-panes -s, the @-prefixed pane options
+# and window_activity: tmux 3.2 is the oldest release with all three.
+if command -v tmux >/dev/null 2>&1; then
+  tv=$(tmux -V 2>/dev/null | awk '{print $2}')
+  case $tv in
+    '' | 3.[2-9]* | 3.[1-9][0-9]* | [4-9].*) ;;
+    *) echo "warning: tmux $tv is older than 3.2 — update it: brew install tmux" ;;
+  esac
+fi
 
 mkdir -p "$LIB_DIR" "$BIN_DIR"
 install -m 0755 "$SRC/lib/cowork-tabs" "$LIB_DIR/cowork-tabs"
@@ -59,6 +68,10 @@ touch "$TMUX_CONF"
 if grep -qF "$BEGIN_MARK" "$TMUX_CONF"; then
   echo "tmux config already includes cowork-tabs"
 else
+  # Keep the file the user had before the block is appended to it.
+  if [ -s "$TMUX_CONF" ]; then
+    cp "$TMUX_CONF" "$TMUX_CONF.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
+  fi
   {
     echo ""
     echo "$BEGIN_MARK"

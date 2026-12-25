@@ -428,6 +428,8 @@ test_install() {
   printf '#!/bin/sh\nexit 0\n' >"$bin/tmux"
   chmod +x "$bin/tmux"
   conf="$ihome/.tmux.conf"
+  # A tmux.conf the user already had: it must survive, and be backed up.
+  printf '%s\n' '# my own settings' 'set -g history-limit 1000' >"$conf"
 
   if ! out=$(HOME="$ihome" XDG_CONFIG_HOME="$ixdg" PREFIX="$iprefix" PATH="$bin:$PATH" \
       sh "$sh" 2>&1); then
@@ -454,6 +456,19 @@ test_install() {
     REASON="the tmux.conf block does not source the installed conf"
     return 1
   }
+  grep -qF '# my own settings' "$conf" || {
+    REASON="install.sh lost what the user already had in ~/.tmux.conf"
+    return 1
+  }
+  bak=$(ls "$conf".bak.* 2>/dev/null | head -1)
+  if [ -z "$bak" ]; then
+    REASON="install.sh did not back up ~/.tmux.conf before editing it"
+    return 1
+  fi
+  if ! grep -qF '# my own settings' "$bak"; then
+    REASON="the tmux.conf backup does not hold the original content"
+    return 1
+  fi
 
   # Second run: keeps everything and does not duplicate the block.
   if ! HOME="$ihome" XDG_CONFIG_HOME="$ixdg" PREFIX="$iprefix" PATH="$bin:$PATH" \

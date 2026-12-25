@@ -16,9 +16,11 @@ dir=${2:-L}
 
 win=$(tmux display -p -t "$start" '#{window_id}' 2>/dev/null) || exit 0
 tmux select-pane -t "$start" -"$dir" 2>/dev/null || exit 0
-now=$(tmux list-panes -t "$win" -F '#{pane_id} #{pane_active}' 2>/dev/null | awk '$2=="1"{print $1; exit}')
+# Where the focus landed and whether that pane is the list, in one call.
+now=$(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_active}|#{@cowork_sidebar}' 2>/dev/null \
+  | awk -F'|' '$2=="1"{print $3; exit}')
 [ -n "$now" ] || exit 0
 
-if [ "$(tmux display -p -t "$now" '#{@cowork_sidebar}' 2>/dev/null)" = "1" ]; then
+if [ "$now" = "1" ]; then
   tmux select-pane -t "$start"
 fi
