@@ -639,6 +639,25 @@ EOF
   return 0
 }
 
+# 17. A tab whose agent only repaints itself — escape sequences, no new text —
+#     counts as window activity in tmux but prints nothing to read. It must not
+#     be flagged as waiting: that mark never went away, because the tab kept
+#     ticking while nothing had changed on screen.
+test_repaint_is_not_output() {
+  local s="${PREFIX}-repaint" dir="$HOME_T/proj-a" sidebar1
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  sidebar1=$NEW_SIDEBAR
+  add_tab_window "$s" "$dir" 0 /bin/sh -c 'while :; do printf "\033[0m"; sleep 1; done' ||
+    { REASON="could not add a repainting tab"; return 1; }
+  tm select-window -t "$s:1" 2>/dev/null || { REASON="could not select the first tab"; return 1; }
+  sleep 9
+  if tm capture-pane -p -t "$sidebar1" 2>/dev/null | grep -qF -- "● 2 "; then
+    REASON="a tab that only repainted itself is flagged as waiting"
+    return 1
+  fi
+  return 0
+}
+
 run_test "01-bash-n-syntax" test_syntax
 run_test "02-sidebar-static-silent" test_static_silent
 run_test "03-startup-no-clear" test_startup_no_clear
@@ -655,6 +674,7 @@ run_test "13-reload" test_reload
 run_test "14-cli-not-found" test_cli_not_found
 run_test "15-visit-stays-seen" test_visit_stays_seen
 run_test "16-unpin-window" test_unpin_window
+run_test "17-repaint-not-output" test_repaint_is_not_output
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"

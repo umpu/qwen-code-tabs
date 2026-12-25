@@ -56,12 +56,13 @@ what each tab is doing:
 
 | Mark | Meaning |
 | --- | --- |
-| `●` yellow | the agent finished a turn and waits for you |
+| `●` yellow | the agent printed something after you last looked at it |
 | `✖` red | the agent exited; the tab stays until `Ctrl+w` closes it |
 
-A tab is flagged once its output has stopped for `COWORK_TABS_IDLE` seconds
-(5 by default), so a working agent is not marked. The mark clears as soon as
-you switch to that tab.
+A tab is flagged once its text has stopped changing for `COWORK_TABS_IDLE`
+seconds (5 by default), so a working agent is not marked. Only the text on
+screen counts: an agent that keeps repainting its own status line adds nothing
+to read and is not flagged. The mark clears as soon as you switch to that tab.
 
 <details>
 <summary>Configuration</summary>

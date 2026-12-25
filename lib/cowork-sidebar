@@ -65,14 +65,17 @@ process_path() {
 # its window's state. The fields are separated by "|" so that an unset option
 # (an empty field) does not shift the rest of the line.
 session_panes() {
-  tmux list-panes -s -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}|#{pane_id}|#{@cowork_sidebar}|#{pane_pid}|#{pane_dead}|#{pane_current_path}|#{pane_width}|#{pane_height}|#{@cowork_seen}|#{window_activity}' 2>/dev/null
+  tmux list-panes -s -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}|#{pane_id}|#{@cowork_sidebar}|#{pane_pid}|#{pane_dead}|#{pane_current_path}|#{pane_width}|#{pane_height}|#{@cowork_seen}|#{@cowork_sig}|#{@cowork_changed}' 2>/dev/null
 }
 
 # A tab asks for attention when its agent finished its turn: it printed something
-# after you last looked at it and has been quiet since. "Looked at" is kept on
-# the window as the @cowork_seen option, not in this process: a list is drawn by
-# the process of the visible tab, so the copy held by the process of the tab you
-# come back to is stale and would flag the tab you have just looked at.
+# after you last looked at it and has been quiet since. "Printed something" is
+# judged by the text of the agent's pane, @cowork_sig being its last 40 characters
+# and its length: #{window_activity} ticks on redraws that change nothing, so a tab
+# nobody touched was flagged again and again, long after its agent had stopped.
+# "Looked at" is @cowork_seen. Both live on the window, not in this process: every
+# tab's sidebar runs this loop and only one list is on screen, so a copy held in
+# memory would answer differently from the one on screen.
 
 # Redrawing the whole pane every second makes the terminal re-rasterise every
 # update even when nothing changed. Keep the last frame and print only when it
@@ -85,6 +88,8 @@ seen_cwd=()
 seen_path=()
 # The height the last frame was painted at.
 last_height=''
+# Set once the first frame has taken its baseline.
+booted=''
 
 while :; do
   # One call per tick, whatever the number of tabs.
@@ -99,7 +104,7 @@ while :; do
   # background, so a terminal resize does not leave a stretched list behind for
   # the moment you switch back.
   if [ -n "$SELF_PANE" ]; then
-    while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen act; do
+    while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen sig changed; do
       [ "$pane" = "$SELF_PANE" ] || continue
       self_active=$active
       self_width=$width
@@ -111,6 +116,20 @@ while :; do
     fi
   fi
 
+  # A list that has just started (a new tab, a reload) takes what is on the
+  # screens now as its baseline: a restart redraws every tab, and the marks of
+  # the previous run would flag tabs whose agents have not printed a word.
+  if [ -z "$booted" ] && { [ -z "$SELF_PANE" ] || [ "$self_active" = "1" ]; }; then
+    booted=1
+    while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen sig changed; do
+      [ "$sb" = "1" ] && continue
+      [ -n "$pane" ] || continue
+      tmux set-option -w -t "$wid" @cowork_seen "$now" 2>/dev/null
+      tmux set-option -wu -t "$wid" @cowork_sig 2>/dev/null
+      tmux set-option -wu -t "$wid" @cowork_changed 2>/dev/null
+    done <<<"$rows"
+  fi
+
   frame=''
   frame+="${BOLD} Sessions${RESET}"$'\n'
   frame+="${DIM} Alt+1..9 — switch ${RESET}"$'\n'
@@ -119,7 +138,7 @@ while :; do
 
   # One row per tab: the agent pane of each window (the list's own pane carries
   # @cowork_sidebar=1 and is skipped).
-  while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen act; do
+  while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen sig changed; do
     if [ "$pane" = "$SELF_PANE" ]; then
       self_active=$active
       self_width=$width
@@ -129,12 +148,37 @@ while :; do
     [ -n "$pane" ] || continue
 
     # A tab we are looking at now counts as seen: its mark, if any, goes away.
-    # A tab seen for the first time gets its baseline. Both go to the window
-    # option, so the list of whichever tab is visible reads the same value.
-    if [ "$active" = "1" ] || [ -z "${seen:-}" ]; then
+    if [ "$active" = "1" ]; then
       if [ "${seen:-0}" != "$now" ]; then
         tmux set-option -wq -t "$wid" @cowork_seen "$now" 2>/dev/null
         seen=$now
+      fi
+    fi
+
+    # Keep the snapshot of the agent's pane: refreshed on the tab you are in, so
+    # that what you have just watched is not reported back to you afterwards, and
+    # compared on the others. Only the sidebar of the visible tab reads panes —
+    # the sidebars of the other tabs run this loop too and would repeat it.
+    if [ -z "$SELF_PANE" ] || [ "$self_active" = "1" ]; then
+      text=$(tmux capture-pane -p -t "$pane" 2>/dev/null)
+      text=${text%"${text##*[![:space:]]}"}
+      fresh="${#text}:${text: -40}"
+      if [ -z "${sig:-}" ] || [ "$fresh" != "$sig" ]; then
+        if [ "$active" = "1" ]; then
+          changed=${seen:-$now}
+        elif [ -z "${sig:-}" ]; then
+          # Seen for the first time: nothing to report, its content is the baseline.
+          if [ -z "${seen:-}" ]; then
+            tmux set-option -wq -t "$wid" @cowork_seen "$now" 2>/dev/null
+            seen=$now
+          fi
+          changed=$seen
+        else
+          changed=$now
+        fi
+        sig=$fresh
+        tmux set-option -wq -t "$wid" @cowork_sig "$sig" 2>/dev/null
+        tmux set-option -wq -t "$wid" @cowork_changed "$changed" 2>/dev/null
       fi
     fi
 
@@ -159,7 +203,7 @@ while :; do
 
     if [ "$dead" = "1" ]; then
       mark="${RED}✖${RESET}"
-    elif [ "$active" = "0" ] && [ "$act" -gt "${seen:-0}" ] && [ $((now - act)) -ge "$IDLE" ]; then
+    elif [ "$active" = "0" ] && [ "${changed:-0}" -gt "${seen:-0}" ] && [ $((now - ${changed:-0})) -ge "$IDLE" ]; then
       mark="${YEL}●${RESET}"
     else
       mark=" "
