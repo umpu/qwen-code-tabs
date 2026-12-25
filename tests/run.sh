@@ -600,6 +600,45 @@ test_visit_stays_seen() {
   return 0
 }
 
+# 16. A window pinned by resize-window is unpinned by repair: it drops the
+#     manual window-size, so the tab follows the client again.
+test_unpin_window() {
+  local s="${PREFIX}-pin" dir="$HOME_T/proj-a" win rcfile rscript runner i
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  win=$NEW_WINDOW
+  tm resize-window -t "$win" -x 60 -y 20 2>/dev/null
+  if ! tm show-options -w -t "$win" 2>/dev/null | grep -q 'window-size manual'; then
+    REASON="resize-window did not pin the test window"
+    return 1
+  fi
+  rcfile="$WORK/pin.rc"
+  rscript="$WORK/pin.sh"
+  cat >"$rscript" <<EOF
+#!/bin/sh
+env COWORK_TABS_SESSION='$s' '$LAUNCHER' repair >/dev/null 2>&1
+echo \$? >'$rcfile'
+EOF
+  runner=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" -n pin-runner -- sh "$rscript" 2>/dev/null)
+  if [ -z "$runner" ]; then
+    REASON="could not start the repair runner in the private tmux server"
+    return 1
+  fi
+  i=0
+  while [ "$i" -lt 80 ] && [ ! -f "$rcfile" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ ! -f "$rcfile" ]; then
+    REASON="cowork-tabs repair did not finish within 8s"
+    return 1
+  fi
+  if tm show-options -w -t "$win" 2>/dev/null | grep -q 'window-size manual'; then
+    REASON="repair left window-size manual on the tab"
+    return 1
+  fi
+  return 0
+}
+
 run_test "01-bash-n-syntax" test_syntax
 run_test "02-sidebar-static-silent" test_static_silent
 run_test "03-startup-no-clear" test_startup_no_clear
@@ -615,6 +654,7 @@ run_test "12-install-sh" test_install
 run_test "13-reload" test_reload
 run_test "14-cli-not-found" test_cli_not_found
 run_test "15-visit-stays-seen" test_visit_stays_seen
+run_test "16-unpin-window" test_unpin_window
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"

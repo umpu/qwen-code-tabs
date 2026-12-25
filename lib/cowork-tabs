@@ -166,12 +166,13 @@ ensure_sidebars() {
     ensure_sidebar "$win"
     done_wins="$done_wins$win "
   done <<<"$rows"
-  # A window whose size was pinned (anything calling resize-window does that)
-  # stops following the terminal and ends up clipped. Bring every tab back to the
-  # client size before the user lands in it.
+  # resize-window (even with -A) leaves window-size "manual" on the window, and
+  # a manual window stops following the client: it keeps the size it was given
+  # and another client sees the text cut at the right edge. Drop the pinned
+  # value, so the window follows the configured window-size again.
   while read -r win; do
     [ -n "$win" ] || continue
-    tmux resize-window -A -t "$win" 2>/dev/null || true
+    tmux set-option -w -u -t "$win" window-size 2>/dev/null || true
   done < <(tmux list-windows -t "=$SESSION" -F '#{window_id}' 2>/dev/null)
 }
 
