@@ -387,6 +387,87 @@ test_wait_mark() {
   return 0
 }
 
+# 11. The shipped tmux config binds the keys the README documents, in both
+#     layouts: Alt+1..9, Alt+j/k, Alt+n, Alt+w, the Russian equivalents and the
+#     pane arrows. A typo here would silently take a key away from the user.
+test_key_bindings() {
+  local conf="$ROOT/tmux/cowork-tabs.conf" have prefix_have want missing=''
+  [ -f "$conf" ] || { REASON="tmux/cowork-tabs.conf is missing"; return 1; }
+  if ! tm source-file "$conf" >/dev/null 2>&1; then
+    REASON="could not source tmux/cowork-tabs.conf into the test server"
+    return 1
+  fi
+  have=$(tm list-keys -T root 2>/dev/null | awk '{print $4}')
+  for want in M-1 M-2 M-9 M-j M-k M-n M-w M-о M-л M-т M-ц M-Left M-Right M-Up M-Down; do
+    printf '%s\n' "$have" | grep -qxF -- "$want" || missing="$missing $want"
+  done
+  if [ -n "$missing" ]; then
+    REASON="root table has no binding for:$missing"
+    return 1
+  fi
+  prefix_have=$(tm list-keys -T prefix 2>/dev/null | awk '{print $4}')
+  missing=''
+  for want in '|' '-'; do
+    printf '%s\n' "$prefix_have" | grep -qxF -- "$want" || missing="$missing $want"
+  done
+  if [ -n "$missing" ]; then
+    REASON="prefix table has no split binding for:$missing"
+    return 1
+  fi
+  return 0
+}
+
+# 12. install.sh into an isolated PREFIX/HOME: the files land with the right
+#     permissions, the config and the tmux block are created, and a second run
+#     does not duplicate the block. A fake tmux keeps the run away from every
+#     server: install.sh only calls `tmux source-file` there.
+test_install() {
+  local sh="$ROOT/install.sh" ihome="$WORK/ihome" iprefix="$WORK/iprefix"
+  local ixdg="$WORK/ixdg" bin="$WORK/ibin" conf out n
+  mkdir -p "$ihome" "$ixdg" "$bin"
+  printf '#!/bin/sh\nexit 0\n' >"$bin/tmux"
+  chmod +x "$bin/tmux"
+  conf="$ihome/.tmux.conf"
+
+  if ! out=$(HOME="$ihome" XDG_CONFIG_HOME="$ixdg" PREFIX="$iprefix" PATH="$bin:$PATH" \
+      sh "$sh" 2>&1); then
+    REASON="install.sh failed: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+    return 1
+  fi
+
+  for n in lib/cowork/cowork-tabs lib/cowork/cowork-sidebar lib/cowork/cowork-pane lib/cowork/cowork-tabs.conf bin/cowork; do
+    if [ ! -f "$iprefix/$n" ]; then
+      REASON="install.sh did not create $n"
+      return 1
+    fi
+  done
+  for n in lib/cowork/cowork-tabs lib/cowork/cowork-sidebar lib/cowork/cowork-pane bin/cowork; do
+    [ -x "$iprefix/$n" ] || { REASON="$n is not executable"; return 1; }
+  done
+  [ -f "$ixdg/cowork-tabs/config" ] || { REASON="the config file was not created"; return 1; }
+  [ -f "$conf" ] || { REASON="~/.tmux.conf was not created"; return 1; }
+  if [ "$(grep -c '>>> cowork-tabs >>>' "$conf")" != "1" ]; then
+    REASON="the tmux.conf block was not added exactly once"
+    return 1
+  fi
+  grep -qF "source-file \"$iprefix/lib/cowork/cowork-tabs.conf\"" "$conf" || {
+    REASON="the tmux.conf block does not source the installed conf"
+    return 1
+  }
+
+  # Second run: keeps everything and does not duplicate the block.
+  if ! HOME="$ihome" XDG_CONFIG_HOME="$ixdg" PREFIX="$iprefix" PATH="$bin:$PATH" \
+      sh "$sh" >/dev/null 2>&1; then
+    REASON="the second install.sh run failed"
+    return 1
+  fi
+  if [ "$(grep -c '>>> cowork-tabs >>>' "$conf")" != "1" ]; then
+    REASON="the second run duplicated the tmux.conf block"
+    return 1
+  fi
+  return 0
+}
+
 run_test "01-bash-n-syntax" test_syntax
 run_test "02-sidebar-static-silent" test_static_silent
 run_test "03-startup-no-clear" test_startup_no_clear
@@ -397,6 +478,8 @@ run_test "07-hidden-sidebar-silent" test_hidden_sidebar_silent
 run_test "08-dead-pane-mark" test_dead_pane_mark
 run_test "09-launcher-new-tab" test_launcher_new
 run_test "10-wait-mark" test_wait_mark
+run_test "11-key-bindings" test_key_bindings
+run_test "12-install-sh" test_install
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"
