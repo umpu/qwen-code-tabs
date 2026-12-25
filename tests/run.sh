@@ -1,0 +1,403 @@
+#!/usr/bin/env bash
+# tests/run.sh — end-to-end checks for cowork-sidebar and cowork-tabs.
+# Runs against a private tmux server; the user's sessions are never touched.
+set -u
+
+DIR=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$DIR/.." && pwd)
+. "$DIR/helpers.sh"
+
+if ! command -v tmux >/dev/null 2>&1; then
+  echo "FAIL setup: tmux not found"
+  exit 1
+fi
+if ! setup_private_server; then
+  echo "FAIL setup: could not start a private tmux server on $SOCK"
+  exit 1
+fi
+
+# 1. Syntax of every library and bin script.
+test_syntax() {
+  local f err
+  for f in "$ROOT"/lib/* "$ROOT"/bin/*; do
+    [ -f "$f" ] || continue
+    if ! err=$(bash -n "$f" 2>&1); then
+      REASON="bash -n $f: $(printf '%s' "$err" | head -1)"
+      return 1
+    fi
+  done
+  return 0
+}
+
+# 2. A static sidebar prints nothing for 6s (pane 21x54, <= 20 bytes allowed).
+test_static_silent() {
+  local s="${PREFIX}-static" dir="$HOME_T/proj-a" pane cap dims size
+  new_tab_session "$s" "$dir" 0 sleep 600 || { REASON="could not create test session"; return 1; }
+  pane=$NEW_SIDEBAR
+  if ! wait_pane_text "$pane" "Sessions" 100; then
+    REASON="sidebar did not paint an initial frame within 10s"
+    return 1
+  fi
+  dims=$(tm display-message -p -t "$pane" '#{pane_width}x#{pane_height}' 2>/dev/null)
+  if [ "$dims" != "21x54" ]; then
+    REASON="sidebar pane is '${dims:-?}', expected 21x54"
+    return 1
+  fi
+  if [ "$(pane_dead_flag "$pane")" = "1" ]; then
+    REASON="sidebar exited before the static capture"
+    return 1
+  fi
+  sleep 1
+  cap="$WORK/static.cap"
+  start_capture "$pane" "$cap"
+  sleep 6
+  stop_capture "$pane"
+  size=$(file_size "$cap")
+  if [ "$(pane_dead_flag "$pane")" = "1" ]; then
+    REASON="sidebar exited during the 6s capture"
+    return 1
+  fi
+  if [ "$size" -gt 20 ]; then
+    REASON="captured $size bytes in 6s of static state (expected <= 20)"
+    return 1
+  fi
+  return 0
+}
+
+# 3. Startup output has no full-screen clear (ESC[2J).
+test_startup_no_clear() {
+  local s="${PREFIX}-startup" dir="$HOME_T/proj-a" pane cap raw size clear
+  new_tab_session "$s" "$dir" 2 sleep 600 || { REASON="could not create test session"; return 1; }
+  pane=$NEW_SIDEBAR
+  cap="$WORK/startup.cap"
+  start_capture "$pane" "$cap"
+  if ! wait_pane_text "$pane" "Sessions" 100; then
+    stop_capture "$pane"
+    REASON="sidebar did not paint a startup frame within 10s"
+    return 1
+  fi
+  sleep 0.3
+  stop_capture "$pane"
+  raw=$(cat "$cap")
+  size=$(file_size "$cap")
+  if [ "$size" -eq 0 ]; then
+    REASON="captured no startup output from sidebar"
+    return 1
+  fi
+  clear=$(printf '\033[2J')
+  if contains "$raw" "$clear"; then
+    REASON="startup output contains ESC[2J (full-screen clear)"
+    return 1
+  fi
+  return 0
+}
+
+# 4. The frame carries the header, key hints, a window row, a path row and
+#    highlights the active tab with SGR reverse video.
+test_frame_content() {
+  local s="${PREFIX}-frame" dir="$HOME_T/proj-a" pane cap raw txt inv
+  new_tab_session "$s" "$dir" 2 sleep 600 || { REASON="could not create test session"; return 1; }
+  pane=$NEW_SIDEBAR
+  cap="$WORK/frame.cap"
+  start_capture "$pane" "$cap"
+  if ! wait_pane_text "$pane" "Sessions" 100; then
+    stop_capture "$pane"
+    REASON="sidebar did not paint a frame within 10s"
+    return 1
+  fi
+  sleep 0.3
+  stop_capture "$pane"
+  raw=$(cat "$cap")
+  txt=$(strip_ansi "$raw")
+  local needle
+  for needle in "Sessions" "Alt+1..9" "Alt+j/k" "Alt+n" "Alt+w"; do
+    if ! contains "$txt" "$needle"; then
+      REASON="frame lacks '$needle'"
+      return 1
+    fi
+  done
+  if ! contains "$txt" "1 proj-a"; then
+    REASON="frame lacks window row '1 proj-a'"
+    return 1
+  fi
+  if ! contains "$txt" "~/proj-a"; then
+    REASON="frame lacks path row '~/proj-a'"
+    return 1
+  fi
+  inv=$(printf '\033[7m')
+  if ! contains "$raw" "${inv} 1 proj-a"; then
+    REASON="active tab row is not highlighted with ESC[7m before ' 1 proj-a'"
+    return 1
+  fi
+  return 0
+}
+
+# 5. The sidebar pulls its width back to 21 after a resize to 30 columns.
+test_width_restore() {
+  local s="${PREFIX}-width" dir="$HOME_T/proj-a" sidebar w0 w1 i
+  new_tab_session "$s" "$dir" 0 sleep 600 || { REASON="could not create test session"; return 1; }
+  sidebar=$NEW_SIDEBAR
+  sleep 1.5
+  w0=$(pane_width "$sidebar")
+  if [ "$w0" != "21" ]; then
+    REASON="initial sidebar width is '${w0:-?}', expected 21"
+    return 1
+  fi
+  tm resize-pane -t "$sidebar" -x 30 2>/dev/null || true
+  # Wait up to 2s for the sidebar to pull itself back to 21 columns.
+  w1=''
+  i=0
+  while [ "$i" -lt 20 ]; do
+    w1=$(pane_width "$sidebar")
+    [ "$w1" = "21" ] && break
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ "$w1" != "21" ]; then
+    if [ "$(pane_dead_flag "$sidebar")" = "1" ]; then
+      REASON="sidebar exited before restoring its width (width=$w1)"
+    else
+      REASON="after resize -x 30 and 2s the sidebar width is '${w1:-?}', expected 21"
+    fi
+    return 1
+  fi
+  return 0
+}
+
+# 6. Switching the active window makes that window's sidebar redraw with the
+#    active-tab marker moved to the newly selected window.
+test_window_switch_redraw() {
+  local s="${PREFIX}-switch" dir1="$HOME_T/proj-a" dir2="$HOME_T/proj-b"
+  local win1 win2 sidebar2 idx1 idx2 cap raw size inv
+  new_tab_session "$s" "$dir1" 0 sleep 600 || { REASON="could not create first window"; return 1; }
+  win1=$NEW_WINDOW
+  add_tab_window "$s" "$dir2" 0 sleep 600 || { REASON="could not create second window"; return 1; }
+  win2=$NEW_WINDOW
+  sidebar2=$NEW_SIDEBAR
+  tm select-window -t "$win1" 2>/dev/null || true
+  sleep 2
+  if [ "$(window_active "$s" "$win1")" != "1" ] || [ "$(window_active "$s" "$win2")" != "0" ]; then
+    REASON="setup: window 1 is not the active one before switching"
+    return 1
+  fi
+  idx1=$(window_index "$s" "$win1")
+  idx2=$(window_index "$s" "$win2")
+  cap="$WORK/switch.cap"
+  start_capture "$sidebar2" "$cap"
+  tm select-window -t "$win2" 2>/dev/null || true
+  if ! wait_pane_text "$sidebar2" "proj-b" 30; then
+    stop_capture "$sidebar2"
+    REASON="sidebar of the newly active tab did not redraw within 3s"
+    return 1
+  fi
+  sleep 0.2
+  stop_capture "$sidebar2"
+  size=$(file_size "$cap")
+  raw=$(cat "$cap")
+  if [ "$size" -eq 0 ]; then
+    REASON="no output from the sidebar after select-window to the second tab"
+    return 1
+  fi
+  inv=$(printf '\033[7m')
+  if ! contains "$raw" "${inv} ${idx2} proj-b"; then
+    REASON="new frame does not mark tab ${idx2} proj-b active (no ESC[7m before it); bytes=$size"
+    return 1
+  fi
+  if contains "$raw" "${inv} ${idx1} proj-a"; then
+    REASON="tab ${idx1} proj-a is still highlighted after switching to tab ${idx2}"
+    return 1
+  fi
+  return 0
+}
+
+# 7. The sidebar of an invisible window writes nothing for 5s.
+test_hidden_sidebar_silent() {
+  local s="${PREFIX}-hidden" dir1="$HOME_T/proj-a" dir2="$HOME_T/proj-b"
+  local win1 win2 sidebar2 cap size
+  new_tab_session "$s" "$dir1" 0 sleep 600 || { REASON="could not create first window"; return 1; }
+  win1=$NEW_WINDOW
+  # Sidebar starts after 1s, so the capture sees its very first tick.
+  add_tab_window "$s" "$dir2" 1 sleep 600 || { REASON="could not create second window"; return 1; }
+  win2=$NEW_WINDOW
+  sidebar2=$NEW_SIDEBAR
+  tm select-window -t "$win1" 2>/dev/null || true
+  if [ "$(window_active "$s" "$win1")" != "1" ] || [ "$(window_active "$s" "$win2")" != "0" ]; then
+    REASON="setup: window 1 is not active / window 2 is not hidden"
+    return 1
+  fi
+  cap="$WORK/hidden.cap"
+  start_capture "$sidebar2" "$cap"
+  sleep 5
+  stop_capture "$sidebar2"
+  size=$(file_size "$cap")
+  if [ "$(pane_dead_flag "$sidebar2")" = "1" ]; then
+    REASON="hidden sidebar pane exited during the 5s capture"
+    return 1
+  fi
+  if [ "$size" -ne 0 ]; then
+    REASON="hidden sidebar printed $size bytes in 5s (expected 0)"
+    return 1
+  fi
+  return 0
+}
+
+# 8. A dead agent pane (sleep 1 with remain-on-exit) gets the ✖ mark on its row.
+test_dead_pane_mark() {
+  local s="${PREFIX}-dead" dir="$HOME_T/proj-a" agent sidebar cap raw txt size
+  local dead i
+  # The sidebar starts after 2s, so the capture is attached before its first tick.
+  new_tab_session "$s" "$dir" 2 sleep 1 || { REASON="could not create test session"; return 1; }
+  agent=$NEW_AGENT
+  sidebar=$NEW_SIDEBAR
+  cap="$WORK/dead.cap"
+  start_capture "$sidebar" "$cap"
+  dead=0
+  i=0
+  while [ "$i" -lt 25 ]; do
+    dead=$(pane_dead_flag "$agent")
+    [ "$dead" = "1" ] && break
+    sleep 0.2
+    i=$((i + 1))
+  done
+  if [ "$dead" != "1" ]; then
+    stop_capture "$sidebar"
+    REASON="agent pane ('sleep 1', remain-on-exit on) did not become dead"
+    return 1
+  fi
+  if ! wait_pane_text "$sidebar" "✖ 1 proj-a" 50; then
+    stop_capture "$sidebar"
+    REASON="sidebar did not show the dead mark on the tab row within 5s"
+    return 1
+  fi
+  sleep 0.2
+  stop_capture "$sidebar"
+  raw=$(cat "$cap")
+  txt=$(strip_ansi "$raw")
+  size=$(file_size "$cap")
+  if [ "$(pane_dead_flag "$sidebar")" = "1" ]; then
+    REASON="sidebar pane exited while waiting for the dead mark"
+    return 1
+  fi
+  # The legend also contains ✖, so check the tab row itself.
+  if ! contains "$txt" "✖ 1 proj-a"; then
+    REASON="sidebar output has no dead mark on the tab row ('✖ 1 proj-a'); bytes=$size"
+    return 1
+  fi
+  return 0
+}
+
+# 9. lib/cowork-tabs new in an isolated environment (temp HOME/XDG, private tmux
+#    server): one window, two panes, left pane 21 cols tagged @cowork_sidebar=1,
+#    window option remain-on-exit=on.
+test_launcher_new() {
+  local s="${PREFIX}-launch"
+  local lhome="$WORK/launch-home" lxdg="$WORK/launch-xdg" ldir="$WORK/launch-home/proj-launch"
+  local rcfile="$WORK/launch.rc" outfile="$WORK/launch.out" lscript="$WORK/launch.sh"
+  local rc out win count panes leftpane left w tag id roe i runner_win
+  mkdir -p "$ldir" "$lxdg"
+  register_session "$s"
+  cat > "$lscript" <<EOF
+#!/bin/sh
+env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' COWORK_TABS_SESSION='$s' COWORK_CLI=/bin/cat COWORK_TABS_DETACH=1 '$LAUNCHER' new '$ldir' >'$outfile' 2>&1
+echo \$? >'$rcfile'
+EOF
+  runner_win=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" \
+    -n launch-runner -- sh "$lscript" 2>/dev/null)
+  if [ -z "$runner_win" ]; then
+    REASON="could not start the isolated runner pane in the private tmux server"
+    return 1
+  fi
+  i=0
+  while [ "$i" -lt 80 ] && [ ! -f "$rcfile" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ ! -f "$rcfile" ]; then
+    REASON="cowork-tabs new did not finish within 8s"
+    return 1
+  fi
+  rc=$(cat "$rcfile")
+  out=$(cat "$outfile" 2>/dev/null)
+  if [ "$rc" != "0" ]; then
+    REASON="cowork-tabs new exited $rc: $(printf '%s' "$out" | head -1)"
+    return 1
+  fi
+  if ! tm has-session -t "=$s" 2>/dev/null; then
+    REASON="cowork-tabs new did not create session '$s' (output: $(printf '%s' "$out" | head -1))"
+    return 1
+  fi
+  count=$(tm list-windows -t "=$s" 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$count" != "1" ]; then
+    REASON="expected 1 window in '$s', got ${count:-0}"
+    return 1
+  fi
+  win=$(tm list-windows -t "=$s" -F '#{window_id}' 2>/dev/null | head -1)
+  panes=$(tm list-panes -t "$win" -F '#{pane_left}|#{pane_width}|#{@cowork_sidebar}|#{pane_id}' 2>/dev/null)
+  count=$(printf '%s\n' "$panes" | wc -l | tr -d ' ')
+  if [ "$count" != "2" ]; then
+    REASON="expected 2 panes in the new window, got ${count:-0}"
+    return 1
+  fi
+  leftpane=$(printf '%s\n' "$panes" | sort -t'|' -k1,1n | head -1)
+  IFS='|' read -r left w tag id <<< "$leftpane"
+  if [ "$left" != "0" ]; then
+    REASON="leftmost pane starts at column '$left', expected 0"
+    return 1
+  fi
+  if [ "$w" != "21" ]; then
+    REASON="left pane width is '$w', expected 21"
+    return 1
+  fi
+  if [ "$tag" != "1" ]; then
+    REASON="left pane @cowork_sidebar is '$tag', expected 1"
+    return 1
+  fi
+  roe=$(tm show-options -wv -t "$win" remain-on-exit 2>/dev/null)
+  if [ "$roe" != "on" ]; then
+    REASON="window remain-on-exit is '$roe', expected on"
+    return 1
+  fi
+  return 0
+}
+
+# 10. The wait mark: a tab that printed while you were looking at another tab,
+#     and has been quiet for COWORK_TABS_IDLE seconds, shows ●; switching to that
+#     tab clears the mark. This is the only stateful part of the list.
+test_wait_mark() {
+  local s="${PREFIX}-mark" dir="$HOME_T/proj-a" sidebar1 agent2
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  sidebar1=$NEW_SIDEBAR
+  add_tab_window "$s" "$dir" 0 /bin/sh || { REASON="could not add a second tab"; return 1; }
+  agent2=$NEW_AGENT
+  tm select-window -t "$s:1" 2>/dev/null || { REASON="could not select the first tab"; return 1; }
+  sleep 2
+  tm send-keys -t "$agent2" 'echo ready' Enter 2>/dev/null
+  if ! wait_pane_text "$sidebar1" "● 2 " 90; then
+    REASON="no ● on the tab that printed while another tab was visible (waited 9s)"
+    return 1
+  fi
+  tm select-window -t "$s:2" 2>/dev/null
+  sleep 1
+  tm select-window -t "$s:1" 2>/dev/null
+  sleep 2
+  if tm capture-pane -p -t "$sidebar1" 2>/dev/null | grep -qF -- "● 2 "; then
+    REASON="the ● mark is still shown after switching to that tab"
+    return 1
+  fi
+  return 0
+}
+
+run_test "01-bash-n-syntax" test_syntax
+run_test "02-sidebar-static-silent" test_static_silent
+run_test "03-startup-no-clear" test_startup_no_clear
+run_test "04-frame-content" test_frame_content
+run_test "05-sidebar-restores-width" test_width_restore
+run_test "06-window-switch-redraw" test_window_switch_redraw
+run_test "07-hidden-sidebar-silent" test_hidden_sidebar_silent
+run_test "08-dead-pane-mark" test_dead_pane_mark
+run_test "09-launcher-new-tab" test_launcher_new
+run_test "10-wait-mark" test_wait_mark
+
+echo
+printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"
+[ "$FAIL" -eq 0 ]

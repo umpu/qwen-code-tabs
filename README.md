@@ -156,6 +156,21 @@ wc -c </tmp/sidebar.out      # 0
 
 </details>
 
+<details>
+<summary>Tests</summary>
+
+```sh
+./tests/run.sh
+```
+
+Ten checks against a private tmux socket — your own sessions are never
+addressed: shell syntax, the list writes nothing while nothing changes, no
+full-screen clear, the frame contents and the active-tab highlight, the width
+being restored after a resize, a redraw on a tab switch, hidden tabs staying
+silent, the `✖` and `●` marks, and `cowork-tabs new` in an isolated `HOME`.
+
+</details>
+
 ## License
 
 MIT
