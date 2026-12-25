@@ -51,8 +51,10 @@ layout it arrives as a multi-byte character, and tmux matches only single-byte
 Meta keys — that is why the letter shortcuts use `Ctrl`.
 
 The list on the left is display only: it never takes the cursor, and nothing
-typed reaches it — neither with the mouse nor with `Alt+arrows`. It also shows
-what each tab is doing:
+typed reaches it — neither with the mouse nor with `Alt+arrows`. A click does
+select its pane, because tmux selects whatever is under the mouse; the list then
+hands the focus straight back to the agent, so `Ctrl+t` and `Ctrl+w` always act
+on the tab and never on the list. It also shows what each tab is doing:
 
 | Mark | Meaning |
 | --- | --- |

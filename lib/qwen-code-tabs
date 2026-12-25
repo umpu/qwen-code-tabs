@@ -66,10 +66,37 @@ attach() {
   fi
 }
 
+# The directory the agent of a tab works in, the tab being `win` or, without it,
+# the window the caller looks at. The focused pane is not enough: a click can
+# leave the focus in the session list, whose own directory is where the list
+# started, not where the agent works. A run-shell job's -c format is no better —
+# tmux expands it in the job's context, not the client's — so a tab made with
+# Ctrl+t was born in $HOME whatever tab you stood in.
+window_agent_dir() {
+  local win=${1:-} panes sb pane act dir
+  if [ -z "$win" ]; then
+    win=$(tmux display-message -p '#{window_id}' 2>/dev/null) || return 1
+  fi
+  [ -n "$win" ] || return 1
+  panes=$(tmux list-panes -t "$win" -F '#{pane_active}|#{@qwen_code_tabs_sidebar}|#{pane_id}' 2>/dev/null) || return 1
+  [ -n "$panes" ] || return 1
+  # The pane in focus first: a tab split by hand holds several agent panes, and
+  # the directory that matters is the one being looked at.
+  while IFS='|' read -r act sb pane; do
+    [ "$sb" = "1" ] && continue
+    [ -n "$pane" ] || continue
+    dir=$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null) || continue
+    [ -n "$dir" ] && [ -d "$dir" ] || continue
+    printf '%s\n' "$dir"
+    return 0
+  done <<<"$(printf '%s\n' "$panes" | sort -r)"
+  return 1
+}
+
 # A tab is the agent pane on the right and the session list on the left.
 # resume=1 adds the resume arguments (first launch only, never for a new tab).
 new_tab() {
-  local dir=$1 resume=${2:-0} name agent_pane sidebar_pane win arg sub skip
+  local dir=$1 resume=${2:-0} name agent_pane sidebar_pane win arg sub skip before w
   local -a agent_cmd=()
   # A CLI that is not on PATH would open a tab whose agent dies at once: say so
   # here, before any window is made.
@@ -95,13 +122,42 @@ new_tab() {
   [ "$resume" = "1" ] && agent_cmd+=(${START_CMD[@]+"${START_CMD[@]}"})
 
   name=$(basename "$dir")
-  # Both ids come from the call that creates the window: no second lookup.
+  # The tab is the window that was not there before. The ids `-P` prints are no
+  # use here: tmux expands them in the caller's context, and a background
+  # run-shell job sees the client's window, so Ctrl+t split the pane of the tab
+  # you stood in — with the list focused, every press added another session list
+  # to it. Comparing the windows before and after the call cannot be wrong.
+  before=$(tmux list-windows -t "=$SESSION" -F '#{window_id}' 2>/dev/null | tr '\n' ' ') || before=''
   if exists; then
-    read -r win agent_pane <<<"$(tmux new-window -P -F '#{window_id} #{pane_id}' -t "=$SESSION" -c "$dir" -n "$name" \
-      -- ${agent_cmd[@]+"${agent_cmd[@]}"})"
+    last=$(tmux list-windows -t "=$SESSION" -F '#{window_index}' 2>/dev/null | sort -n | tail -1)
+    # The tab goes after the last one. Naming the session alone (`-t =$SESSION`)
+    # lets tmux place it after the session's *current* window, and that pointer
+    # lags behind the clients when two are attached: tmux then tried an index
+    # that was already taken and Ctrl+t created nothing at all — "create window
+    # failed: index 2 in use".
+    tmux new-window -a -t "=$SESSION:${last:-1}" -c "$dir" -n "$name" \
+      -- ${agent_cmd[@]+"${agent_cmd[@]}"} >/dev/null 2>&1 || true
   else
-    read -r win agent_pane <<<"$(tmux new-session -d -P -F '#{window_id} #{pane_id}' -s "$SESSION" -c "$dir" -n "$name" \
-      -- ${agent_cmd[@]+"${agent_cmd[@]}"})"
+    tmux new-session -d -s "$SESSION" -c "$dir" -n "$name" \
+      -- ${agent_cmd[@]+"${agent_cmd[@]}"} >/dev/null 2>&1 || true
+  fi
+  win=''
+  while read -r w; do
+    [ -n "$w" ] || continue
+    case " $before " in *" $w "*) continue ;; esac
+    win=$w
+  done < <(tmux list-windows -t "=$SESSION" -F '#{window_id}' 2>/dev/null)
+  if [ -z "$win" ]; then
+    echo "qwen-code-tabs: tmux made no window for the new tab" >&2
+    exit 1
+  fi
+  # A window just made holds exactly one pane, and the list goes beside that one:
+  # a split that names any other pane would land in another tab.
+  agent_pane=$(tmux list-panes -t "$win" -F '#{pane_id}' 2>/dev/null | head -1)
+  if [ -z "$agent_pane" ]; then
+    tmux kill-window -t "$win" 2>/dev/null || true
+    echo "qwen-code-tabs: the new tab has no pane to put the session list beside" >&2
+    exit 1
   fi
   # Keep a tab whose agent exited on screen, so the list can show it as ended
   # (✖) instead of it vanishing; Ctrl+w closes it.
@@ -236,7 +292,27 @@ case "$cmd" in
     ;;
   new)
     shift
-    dir="${1:-$PWD}"
+    win=''
+    dir=''
+    # `new [dir]` from a shell, `new --window <id>` from Ctrl+t: the key names
+    # no directory, and the one that matters is the agent's, not the list's.
+    while [ "$#" -gt 0 ]; do
+      case $1 in
+        --window)
+          win=${2:-}
+          [ "$#" -lt 2 ] || shift
+          shift
+          ;;
+        *)
+          dir=$1
+          shift
+          ;;
+      esac
+    done
+    if [ -z "$dir" ]; then
+      dir=$(window_agent_dir "$win") || dir=''
+    fi
+    [ -n "$dir" ] || dir=$PWD
     dir=$(cd "$dir" && pwd)
     new_tab "$dir" 0
     attach

@@ -658,6 +658,131 @@ test_repaint_is_not_output() {
   return 0
 }
 
+# 18. A tab whose own text holds a "|" must not break the list. The record the
+#     sidebar reads has one line per pane, and the directory of a tab, its name
+#     and the tail of its agent's screen ("Enter: Выбор | Esc | Отмена") all end
+#     up in it. With "|" as the separator such a value shifted every field after
+#     it: the change timestamp landed in a text column and a path in a number,
+#     and the sidebar flooded its pane with shell errors or listed wrong tabs.
+test_pipe_in_path() {
+  local s="${PREFIX}-pipe" dir="$HOME_T/proj-a" pipedir="$HOME_T/pr|oject" sidebar1 cap
+  mkdir -p "$pipedir" || { REASON="could not create a directory with '|'"; return 1; }
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  sidebar1=$NEW_SIDEBAR
+  add_tab_window "$s" "$pipedir" 0 /bin/sh || { REASON="could not add a tab in 'pr|oject'"; return 1; }
+  tm select-window -t "$s:1" 2>/dev/null || { REASON="could not select the first tab"; return 1; }
+  sleep 5
+  cap=$(tm capture-pane -p -t "$sidebar1" 2>/dev/null)
+  case $cap in
+    *"syntax error"*|*"operand expected"*|*"integer expression expected"*)
+      REASON="the sidebar broke on a '|' in a tab's text"
+      return 1
+      ;;
+  esac
+  if ! contains "$cap" "pr|oject"; then
+    REASON="the tab in 'pr|oject' is missing from the list"
+    return 1
+  fi
+  return 0
+}
+
+# 19. Ctrl+t makes the tab in the directory of the tab it was pressed in, and
+#     leaves every other tab alone. The key hands over the window, not a path:
+#     the focused pane may be the session list, and a split that named the list
+#     used to add a second session list to the tab the user stood in.
+test_new_tab_dir() {
+  local s="${PREFIX}-newdir" dir="$HOME_T/proj-a" other="$HOME_T/proj-b"
+  local lhome="$WORK/newdir-home" lxdg="$WORK/newdir-xdg"
+  local rcfile="$WORK/newdir.rc" outfile="$WORK/newdir.out" lscript="$WORK/newdir.sh"
+  local rc out win newwin w agent got want panes i runner_win
+  mkdir -p "$dir" "$other" "$lxdg"
+  new_tab_session "$s" "$dir" 0 sleep 600 || { REASON="could not create test session"; return 1; }
+  win=$NEW_WINDOW
+  want=$(cd "$dir" && pwd -P)
+  # The caller stands in another directory: the tab must follow the window.
+  cat >"$lscript" <<EOF
+#!/bin/sh
+cd '$other' || exit 1
+env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' QWEN_CODE_TABS_SESSION='$s' QWEN_CODE_TABS_CLI=/bin/cat QWEN_CODE_TABS_DETACH=1 '$LAUNCHER' new --window '$win' >'$outfile' 2>&1
+echo \$? >'$rcfile'
+EOF
+  runner_win=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" \
+    -n newdir-runner -- sh "$lscript" 2>/dev/null)
+  if [ -z "$runner_win" ]; then
+    REASON="could not start the launcher runner in the private tmux server"
+    return 1
+  fi
+  i=0
+  while [ "$i" -lt 80 ] && [ ! -f "$rcfile" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ ! -f "$rcfile" ]; then
+    REASON="qwen-code-tabs new --window did not finish within 8s"
+    return 1
+  fi
+  rc=$(cat "$rcfile")
+  out=$(cat "$outfile" 2>/dev/null)
+  if [ "$rc" != "0" ]; then
+    REASON="qwen-code-tabs new --window exited $rc: $(printf '%s' "$out" | head -1)"
+    return 1
+  fi
+  newwin=''
+  for w in $(tm list-windows -t "=$s" -F '#{window_id}' 2>/dev/null); do
+    [ "$w" = "$win" ] || newwin=$w
+  done
+  if [ -z "$newwin" ]; then
+    REASON="no new tab was made (output: $(printf '%s' "$out" | head -1))"
+    return 1
+  fi
+  panes=$(tm list-panes -t "$win" -F '#{pane_id}' 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$panes" != "2" ]; then
+    REASON="the tab the key was pressed in holds $panes panes, expected 2: a list was split into it"
+    return 1
+  fi
+  panes=$(tm list-panes -t "$newwin" -F '#{@qwen_code_tabs_sidebar}|#{pane_width}' 2>/dev/null)
+  if [ "$(printf '%s\n' "$panes" | grep -c '^1|21$')" != "1" ]; then
+    REASON="the new tab has no 21-column session list: $(printf '%s' "$panes" | tr '\n' ' ')"
+    return 1
+  fi
+  agent=$(tm list-panes -t "$newwin" -F '#{pane_id}|#{@qwen_code_tabs_sidebar}' 2>/dev/null |
+    awk -F'|' '$2 != "1" {print $1; exit}')
+  if [ -z "$agent" ]; then
+    REASON="the new tab has no agent pane"
+    return 1
+  fi
+  got=$(tm display-message -p -t "$agent" '#{pane_current_path}' 2>/dev/null)
+  if [ "$got" != "$want" ]; then
+    REASON="the new tab opened in '${got:-?}', expected '$want'"
+    return 1
+  fi
+  return 0
+}
+
+# 20. The session list never keeps the focus. A click selects a pane whatever
+#     its input state — the mouse is on — and from the list Ctrl+t read its
+#     directory while Ctrl+w closed the tab with the agent in it. The list hands
+#     the focus back to the agent.
+test_list_gives_focus_back() {
+  local s="${PREFIX}-bounce" dir="$HOME_T/proj-a" win sidebar agent i active
+  new_tab_session "$s" "$dir" 0 sleep 600 || { REASON="could not create test session"; return 1; }
+  win=$NEW_WINDOW
+  sidebar=$NEW_SIDEBAR
+  agent=$NEW_AGENT
+  tm select-pane -t "$sidebar" 2>/dev/null || { REASON="could not focus the list"; return 1; }
+  i=0
+  while [ "$i" -lt 40 ]; do
+    active=$(tm display-message -p -t "$win" '#{pane_id}' 2>/dev/null)
+    if [ "$active" = "$agent" ]; then
+      return 0
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  REASON="the list kept the focus for 4s (the tab's active pane is ${active:-?})"
+  return 1
+}
+
 run_test "01-bash-n-syntax" test_syntax
 run_test "02-sidebar-static-silent" test_static_silent
 run_test "03-startup-no-clear" test_startup_no_clear
@@ -675,6 +800,9 @@ run_test "14-cli-not-found" test_cli_not_found
 run_test "15-visit-stays-seen" test_visit_stays_seen
 run_test "16-unpin-window" test_unpin_window
 run_test "17-repaint-not-output" test_repaint_is_not_output
+run_test "18-pipe-in-path" test_pipe_in_path
+run_test "19-new-tab-dir" test_new_tab_dir
+run_test "20-list-gives-focus-back" test_list_gives_focus_back
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"
