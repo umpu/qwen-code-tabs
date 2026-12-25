@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cowork-sidebar — the session list shown in the left pane of a cowork window.
-# Display only: switching is Alt+1..9, Alt+j/k or Ctrl+b n/p.
+# Display only: switching is Alt+1..9 or Ctrl+b n/p.
 set -uo pipefail
 
 SESSION="${COWORK_TABS_SESSION:-cowork}"
@@ -65,13 +65,14 @@ process_path() {
 # its window's state. The fields are separated by "|" so that an unset option
 # (an empty field) does not shift the rest of the line.
 session_panes() {
-  tmux list-panes -s -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}|#{pane_id}|#{@cowork_sidebar}|#{pane_pid}|#{pane_dead}|#{pane_current_path}|#{pane_width}|#{window_activity}' 2>/dev/null
+  tmux list-panes -s -t "=$SESSION" -F '#{window_index}|#{window_active}|#{window_name}|#{window_id}|#{pane_id}|#{@cowork_sidebar}|#{pane_pid}|#{pane_dead}|#{pane_current_path}|#{pane_width}|#{pane_height}|#{@cowork_seen}|#{window_activity}' 2>/dev/null
 }
 
 # A tab asks for attention when its agent finished its turn: it printed something
-# after you last looked at it and has been quiet since. "Looked at" is the only
-# state the list keeps — a timestamp per tab in this process — so there is no
-# capture, no checksum and no tmux option to write every second.
+# after you last looked at it and has been quiet since. "Looked at" is kept on
+# the window as the @cowork_seen option, not in this process: a list is drawn by
+# the process of the visible tab, so the copy held by the process of the tab you
+# come back to is stale and would flag the tab you have just looked at.
 
 # Redrawing the whole pane every second makes the terminal re-rasterise every
 # update even when nothing changed. Keep the last frame and print only when it
@@ -82,8 +83,8 @@ prev=()
 # directory changes, not on every tick.
 seen_cwd=()
 seen_path=()
-# When each tab was looked at last: the only state the wait mark needs.
-seen_at=()
+# The height the last frame was painted at.
+last_height=''
 
 while :; do
   # One call per tick, whatever the number of tabs.
@@ -93,14 +94,16 @@ while :; do
 
   self_active=''
   self_width=''
+  self_height=''
   # Our own row first: the width is kept even while this tab is in the
   # background, so a terminal resize does not leave a stretched list behind for
   # the moment you switch back.
   if [ -n "$SELF_PANE" ]; then
-    while IFS='|' read -r idx active name wid pane sb pid dead cwd width act; do
+    while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen act; do
       [ "$pane" = "$SELF_PANE" ] || continue
       self_active=$active
       self_width=$width
+      self_height=$h
       break
     done <<<"$rows"
     if [ "$self_width" != "$TARGET_WIDTH" ]; then
@@ -111,15 +114,12 @@ while :; do
   frame=''
   frame+="${BOLD} Sessions${RESET}"$'\n'
   frame+="${DIM} Alt+1..9 — switch ${RESET}"$'\n'
-  frame+="${DIM} Alt+j/k — next/prev${RESET}"$'\n'
-  frame+="${DIM} Alt+n — new${RESET}"$'\n'
-  frame+="${DIM} Alt+w — close${RESET}"$'\n'
-  frame+="${DIM} ${YEL}●${DIM} waits for you${RESET}"$'\n'
-  frame+="${DIM} ${RED}✖${DIM} ended${RESET}"$'\n\n'
+  frame+="${DIM} Ctrl+t — new${RESET}"$'\n'
+  frame+="${DIM} Ctrl+w — close${RESET}"$'\n\n'
 
   # One row per tab: the agent pane of each window (the list's own pane carries
   # @cowork_sidebar=1 and is skipped).
-  while IFS='|' read -r idx active name wid pane sb pid dead cwd width act; do
+  while IFS='|' read -r idx active name wid pane sb pid dead cwd width h seen act; do
     if [ "$pane" = "$SELF_PANE" ]; then
       self_active=$active
       self_width=$width
@@ -129,11 +129,14 @@ while :; do
     [ -n "$pane" ] || continue
 
     # A tab we are looking at now counts as seen: its mark, if any, goes away.
-    wkey=${wid#@}
-    if [ "$active" = "1" ]; then
-      seen_at[wkey]=$now
+    # A tab seen for the first time gets its baseline. Both go to the window
+    # option, so the list of whichever tab is visible reads the same value.
+    if [ "$active" = "1" ] || [ -z "${seen:-}" ]; then
+      if [ "${seen:-0}" != "$now" ]; then
+        tmux set-option -wq -t "$wid" @cowork_seen "$now" 2>/dev/null
+        seen=$now
+      fi
     fi
-    [ -n "${seen_at[wkey]-}" ] || seen_at[wkey]=$now
 
     # The name follows the directory the agent works in. A wrapper that re-execs
     # its child reports the wrapper's own directory through pane_current_path, so
@@ -156,7 +159,7 @@ while :; do
 
     if [ "$dead" = "1" ]; then
       mark="${RED}✖${RESET}"
-    elif [ "$active" = "0" ] && [ "$act" -gt "${seen_at[wkey]}" ] && [ $((now - act)) -ge "$IDLE" ]; then
+    elif [ "$active" = "0" ] && [ "$act" -gt "${seen:-0}" ] && [ $((now - act)) -ge "$IDLE" ]; then
       mark="${YEL}●${RESET}"
     else
       mark=" "
@@ -178,6 +181,18 @@ while :; do
       sleep 1
       continue
     fi
+  fi
+
+  # A client that attaches at another size reflows the pane: the rows painted
+  # by the last frame no longer line up, so the whole list is cleared and
+  # painted again. The very first frame needs no clear: the pane is empty.
+  if [ -n "$self_height" ] && [ "$self_height" != "${last_height-}" ]; then
+    if [ -n "${last_height-}" ]; then
+      PREV=''
+      prev=()
+      printf '\033[H\033[2J'
+    fi
+    last_height=$self_height
   fi
 
   if [ "$frame" != "$PREV" ]; then

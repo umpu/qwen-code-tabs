@@ -110,7 +110,7 @@ test_frame_content() {
   raw=$(cat "$cap")
   txt=$(strip_ansi "$raw")
   local needle
-  for needle in "Sessions" "Alt+1..9" "Alt+j/k" "Alt+n" "Alt+w"; do
+  for needle in "Sessions" "Alt+1..9" "Ctrl+t" "Ctrl+w"; do
     if ! contains "$txt" "$needle"; then
       REASON="frame lacks '$needle'"
       return 1
@@ -387,9 +387,9 @@ test_wait_mark() {
   return 0
 }
 
-# 11. The shipped tmux config binds the keys the README documents, in both
-#     layouts: Alt+1..9, Alt+j/k, Alt+n, Alt+w, the Russian equivalents and the
-#     pane arrows. A typo here would silently take a key away from the user.
+# 11. The shipped tmux config binds the keys the README documents: Alt+1..9,
+#     Ctrl+t, Ctrl+w, the pane arrows. A typo here would silently take a
+#     key away from the user.
 test_key_bindings() {
   local conf="$ROOT/tmux/cowork-tabs.conf" have prefix_have want missing=''
   [ -f "$conf" ] || { REASON="tmux/cowork-tabs.conf is missing"; return 1; }
@@ -398,7 +398,7 @@ test_key_bindings() {
     return 1
   fi
   have=$(tm list-keys -T root 2>/dev/null | awk '{print $4}')
-  for want in M-1 M-2 M-9 M-j M-k M-n M-w M-о M-л M-т M-ц M-Left M-Right M-Up M-Down; do
+  for want in M-1 M-2 M-9 C-t C-w M-Left M-Right M-Up M-Down; do
     printf '%s\n' "$have" | grep -qxF -- "$want" || missing="$missing $want"
   done
   if [ -n "$missing" ]; then
@@ -525,6 +525,81 @@ EOF
   return 0
 }
 
+# 14. A CLI that is not on PATH: a clear error and no tab is opened.
+test_cli_not_found() {
+  local s="${PREFIX}-nocli"
+  local lhome="$WORK/nocli-home" lxdg="$WORK/nocli-xdg" ldir="$WORK/nocli-home/proj-nocli"
+  local rcfile="$WORK/nocli.rc" outfile="$WORK/nocli.out" lscript="$WORK/nocli.sh"
+  local rc out i runner_win
+  mkdir -p "$ldir" "$lxdg"
+  register_session "$s"
+  cat > "$lscript" <<EOF
+#!/bin/sh
+env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' COWORK_TABS_SESSION='$s' COWORK_CLI=no-such-agent-cli COWORK_TABS_DETACH=1 '$LAUNCHER' new '$ldir' >'$outfile' 2>&1
+echo \$? >'$rcfile'
+EOF
+  runner_win=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" \
+    -n nocli-runner -- sh "$lscript" 2>/dev/null)
+  if [ -z "$runner_win" ]; then
+    REASON="could not start the isolated runner pane in the private tmux server"
+    return 1
+  fi
+  i=0
+  while [ "$i" -lt 80 ] && [ ! -f "$rcfile" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ ! -f "$rcfile" ]; then
+    REASON="cowork-tabs new did not finish within 8s"
+    return 1
+  fi
+  rc=$(cat "$rcfile")
+  out=$(cat "$outfile" 2>/dev/null)
+  if [ "$rc" = "0" ]; then
+    REASON="cowork-tabs new exited 0 with a missing CLI"
+    return 1
+  fi
+  case "$out" in
+    *"not found: no-such-agent-cli"*) ;;
+    *) REASON="the error does not name the missing CLI: $(printf '%s' "$out" | head -1)"; return 1 ;;
+  esac
+  if tm has-session -t "=$s" 2>/dev/null; then
+    REASON="a tab was opened for a CLI that is not on PATH"
+    return 1
+  fi
+  return 0
+}
+
+# 15. A tab you have just looked at is not flagged again for what it printed
+#     while you were in it: the "seen" time is shared, not per process.
+test_visit_stays_seen() {
+  local s="${PREFIX}-visit" dir="$HOME_T/proj-a" sidebar1 agent2
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  sidebar1=$NEW_SIDEBAR
+  add_tab_window "$s" "$dir" 0 /bin/sh || { REASON="could not add a second tab"; return 1; }
+  agent2=$NEW_AGENT
+  tm select-window -t "$s:1" 2>/dev/null || { REASON="could not select the first tab"; return 1; }
+  sleep 2
+  tm send-keys -t "$agent2" 'echo one' Enter 2>/dev/null
+  if ! wait_pane_text "$sidebar1" "● 2 " 90; then
+    REASON="no ● on the tab that printed in the background"
+    return 1
+  fi
+  # Go to that tab and print in it while it is on screen.
+  tm select-window -t "$s:2" 2>/dev/null
+  sleep 1
+  tm send-keys -t "$agent2" 'echo two' Enter 2>/dev/null
+  sleep 2
+  tm select-window -t "$s:1" 2>/dev/null
+  sleep 2
+  sleep 6
+  if tm capture-pane -p -t "$sidebar1" 2>/dev/null | grep -qF -- "● 2 "; then
+    REASON="the tab is flagged again after it was looked at and printed on screen"
+    return 1
+  fi
+  return 0
+}
+
 run_test "01-bash-n-syntax" test_syntax
 run_test "02-sidebar-static-silent" test_static_silent
 run_test "03-startup-no-clear" test_startup_no_clear
@@ -538,6 +613,8 @@ run_test "10-wait-mark" test_wait_mark
 run_test "11-key-bindings" test_key_bindings
 run_test "12-install-sh" test_install
 run_test "13-reload" test_reload
+run_test "14-cli-not-found" test_cli_not_found
+run_test "15-visit-stays-seen" test_visit_stays_seen
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"

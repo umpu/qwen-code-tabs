@@ -41,14 +41,14 @@ list process died — is repaired on the next `cowork`, and immediately with
 | Key | Action |
 | --- | --- |
 | `Alt+1` … `Alt+9` | switch to a session tab |
-| `Alt+j` / `Alt+k` | next / previous tab |
-| `Alt+n` | new tab in the current tab's directory (fresh session) |
-| `Alt+w` | close the current tab |
+| `Ctrl+t` | new tab in the current tab's directory (fresh session) |
+| `Ctrl+w` | close the current tab |
 | `Alt+arrows` | switch panes inside a tab, never into the list |
 
-Keys work in any layout: tmux sees the character, so with the Russian layout
-`Alt+т` / `Alt+о` / `Alt+л` / `Alt+ц` do what `Alt+n` / `Alt+j` / `Alt+k` /
-`Alt+w` do.
+`Ctrl+t` and `Ctrl+w` are control characters and `Alt+1`…`Alt+9` are digits, so
+both work in any keyboard layout. A letter under `Alt` does not: in a non-Latin
+layout it arrives as a multi-byte character, and tmux matches only single-byte
+Meta keys — that is why the letter shortcuts use `Ctrl`.
 
 The list on the left is display only: it never takes the cursor, and nothing
 typed reaches it — neither with the mouse nor with `Alt+arrows`. It also shows
@@ -57,7 +57,7 @@ what each tab is doing:
 | Mark | Meaning |
 | --- | --- |
 | `●` yellow | the agent finished a turn and waits for you |
-| `✖` red | the agent exited; the tab stays until `Alt+w` closes it |
+| `✖` red | the agent exited; the tab stays until `Ctrl+w` closes it |
 
 A tab is flagged once its output has stopped for `COWORK_TABS_IDLE` seconds
 (5 by default), so a working agent is not marked. The mark clears as soon as
@@ -104,6 +104,9 @@ COWORK_START_ARGS=""             # no resume flag
 Nothing is patched or proxied: `cowork` just runs your CLI in a tmux window next
 to a session list.
 
+A `COWORK_CLI` that is not on `PATH` is reported before any tab is opened, and
+the message names the known CLIs that are installed.
+
 </details>
 
 <details>
@@ -111,10 +114,10 @@ to a session list.
 
 - The first `cowork` starts a tmux session named `cowork` and resumes the most
   recent conversation in that directory.
-- Every later tab (`cowork new`, `Alt+n`) starts fresh, so the same conversation
+- Every later tab (`cowork new`, `Ctrl+t`) starts fresh, so the same conversation
   never shows up twice.
 - The list shows tmux windows, so it stays correct when you close a tab with
-  `Alt+w`; a tab whose agent exited keeps its last screen with `✖` until you
+  `Ctrl+w`; a tab whose agent exited keeps its last screen with `✖` until you
   close it.
 - The list and the tab name follow the directory the agent works in, so a `/cd`
   inside the CLI shows up in both.
