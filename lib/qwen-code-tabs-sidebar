@@ -143,6 +143,10 @@ booted=''
 while :; do
   # One call per tick, whatever the number of tabs.
   rows=$(session_panes) || exit 0
+  # tmux escapes control characters in its output, so the separator arrives as
+  # the literal text \037; without decoding, every row is one field and no tab
+  # is ever listed.
+  rows=${rows//\\037/$SEP}
   [ -n "$rows" ] || exit 0
   if [ -n "${EPOCHSECONDS-}" ]; then now=$EPOCHSECONDS; else now=$(date +%s); fi
 
