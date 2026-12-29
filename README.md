@@ -77,8 +77,9 @@ you switch to that tab.
 The tab name and the directory under it follow the directory the agent works
 in, not the one its process started in: `/cd` inside the CLI moves the agent, and
 the CLI prints its directory into the terminal title. A name from a title is
-used only when a directory of that name really sits next to the pane's own — a
-title of another shape changes nothing.
+used only when a directory of that name really sits next to or inside the
+pane's own — a title of another shape changes nothing. Both title shapes
+`Qwen Code - app` and `Cowork Code CLI | cowork` are understood.
 
 <details>
 <summary>Configuration</summary>
@@ -188,12 +189,13 @@ wc -c </tmp/sidebar.out      # 0
 ./tests/run.sh
 ```
 
-Twenty-four checks against a private tmux socket — your own sessions are never
+Twenty-five checks against a private tmux socket — your own sessions are never
 addressed: shell syntax, the list writes nothing while nothing changes, no
 full-screen clear, the frame contents and the active-tab highlight, the width
 being restored after a resize, a redraw on a tab switch, hidden tabs staying
 silent, the `✖` and `●` marks, an agent whose title carries a spinner staying
-unmarked, the tab taking its name from the title, a shell taking the pane over
+unmarked, the tab taking its name from the title (`B24 - proj-b` and
+`Cowork Code CLI | cowork`), a shell taking the pane over
 when the agent exits, `qwen-code-tabs new` and `qwen-code-tabs shell` in an
 isolated `HOME`, the key bindings the shipped tmux config defines, `install.sh`
 in an isolated `PREFIX`/`HOME` (twice, to prove it stays idempotent), and

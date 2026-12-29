@@ -93,8 +93,13 @@ title_parts() {
   decor=${title%%[[:alnum:]/~.:@_-]*}
   rest=${title#"$decor"}
   [ -n "$rest" ] || return 1
+  # Titles name the directory after a separator: `Qwen Code - app`,
+  # `Cowork Code CLI | cowork`. Take the last segment after either one.
   case $rest in
     *" - "*) rest=${rest##* - } ;;
+  esac
+  case $rest in
+    *" | "*) rest=${rest##* | } ;;
   esac
   rest=${rest/#\~/$HOME}
   printf '%s\t%s\n' "$decor" "$rest"
@@ -111,6 +116,9 @@ title_dir() {
   [ -n "$parent" ] || parent=/
   [ "${parent##*/}" = "$name" ] && { printf '%s\n' "$parent"; return 0; }
   [ -d "$parent/$name" ] && { printf '%s\n' "$parent/$name"; return 0; }
+  # The CLI started one level up and moved into a project inside it: the title
+  # names that project, and the directory sits under the pane's own.
+  [ -d "$base/$name" ] && { printf '%s\n' "$base/$name"; return 0; }
   return 1
 }
 
