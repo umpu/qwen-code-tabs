@@ -783,6 +783,198 @@ test_list_gives_focus_back() {
   return 1
 }
 
+# 21. The tab follows the directory the agent itself works in, taken from the
+#     terminal title: a CLI keeps its own cwd, `/cd` moves that one, and the
+#     process stays where it started. A name is believed only when a directory
+#     of that name sits next to the pane's own.
+test_title_names_dir() {
+  local s="${PREFIX}-title" dir="$HOME_T/proj-a" other="$HOME_T/proj-b"
+  local agent sidebar win got i=0
+  mkdir -p "$other"
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  agent=$NEW_AGENT
+  sidebar=$NEW_SIDEBAR
+  win=$NEW_WINDOW
+  tm send-keys -t "$agent" 'printf "\033]2;B24 - proj-b\007"' Enter 2>/dev/null
+  got=''
+  while [ "$i" -lt 80 ]; do
+    got=$(tm display-message -p -t "$win" '#{window_name}' 2>/dev/null)
+    [ "$got" = "proj-b" ] && break
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ "$got" != "proj-b" ]; then
+    REASON="the tab is named '${got:-?}' after its title named proj-b"
+    return 1
+  fi
+  if ! wait_pane_text "$sidebar" "proj-b" 60; then
+    REASON="the list does not show the directory the title named"
+    return 1
+  fi
+  return 0
+}
+
+# 22. A busy agent is not flagged. A turn spent on subagents repaints nothing
+#     for minutes, and the old rule — silence plus a changed screen — marked it
+#     as waiting for you. The spinner a CLI puts in its terminal title is what
+#     separates working from waiting.
+test_busy_not_flagged() {
+  local s="${PREFIX}-busy" dir="$HOME_T/proj-a" sidebar1 agent2
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  sidebar1=$NEW_SIDEBAR
+  add_tab_window "$s" "$dir" 0 /bin/sh || { REASON="could not add a second tab"; return 1; }
+  agent2=$NEW_AGENT
+  tm select-window -t "$s:1" 2>/dev/null || { REASON="could not select the first tab"; return 1; }
+  sleep 2
+  # Working: the title carries a spinner, and the screen changes.
+  tm send-keys -t "$agent2" 'printf "\033]2;◐ B24 - proj-a\007"; echo working' Enter 2>/dev/null
+  sleep 8
+  if tm capture-pane -p -t "$sidebar1" 2>/dev/null | grep -qF -- "● 2 "; then
+    REASON="a tab whose title carries a spinner was flagged as waiting"
+    return 1
+  fi
+  # The same tab, title without the spinner: now it waits for you.
+  tm send-keys -t "$agent2" 'printf "\033]2;B24 - proj-a\007"; echo done' Enter 2>/dev/null
+  if ! wait_pane_text "$sidebar1" "● 2 " 90; then
+    REASON="an idle tab was not flagged after its title lost the spinner"
+    return 1
+  fi
+  return 0
+}
+
+# 23. Quitting the agent leaves a shell in the pane: the tab is a terminal
+#     first, so closing the agent must not cost you the tab.
+test_shell_after_agent_exit() {
+  local s="${PREFIX}-exit" dir="$HOME_T/proj-a"
+  local lhome="$WORK/exit-home" lxdg="$WORK/exit-xdg"
+  local rcfile="$WORK/exit.rc" outfile="$WORK/exit.out" lscript="$WORK/exit.sh"
+  local rc out pane cmd dead i=0
+  mkdir -p "$lhome" "$lxdg"
+  cat >"$lscript" <<EOF
+#!/bin/sh
+env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' SHELL=/bin/sh \\
+  QWEN_CODE_TABS_SESSION='$s' QWEN_CODE_TABS_CLI=/usr/bin/true \\
+  QWEN_CODE_TABS_START_ARGS='' QWEN_CODE_TABS_DETACH=1 \\
+  '$LAUNCHER' '$dir' >'$outfile' 2>&1
+echo \$? >'$rcfile'
+EOF
+  tm new-window -d -t "=${PREFIX}-keepalive" -n exit-runner -- sh "$lscript" >/dev/null 2>&1 ||
+    { REASON="could not start the launcher in the private tmux server"; return 1; }
+  while [ "$i" -lt 80 ] && [ ! -f "$rcfile" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -f "$rcfile" ] || { REASON="the launcher did not finish within 8s"; return 1; }
+  register_session "$s"
+  rc=$(cat "$rcfile")
+  out=$(cat "$outfile" 2>/dev/null)
+  if [ "$rc" != "0" ]; then
+    REASON="the launcher exited $rc: $(printf '%s' "$out" | head -1)"
+    return 1
+  fi
+  pane=$(tm list-panes -t "=$s" -F '#{pane_id}|#{@qwen_code_tabs_sidebar}' 2>/dev/null |
+    awk -F'|' '$2 != "1" {print $1; exit}')
+  if [ -z "$pane" ]; then
+    REASON="the tab has no agent pane"
+    return 1
+  fi
+  i=0
+  cmd=''
+  while [ "$i" -lt 80 ]; do
+    cmd=$(tm display-message -p -t "$pane" '#{pane_current_command}' 2>/dev/null)
+    # /bin/sh is bash on macOS, and it reports itself as bash.
+    case $cmd in sh|bash|zsh|-sh|-zsh) break ;; esac
+    sleep 0.1
+    i=$((i + 1))
+  done
+  case $cmd in
+    sh|bash|zsh|-sh|-zsh) ;;
+    *)
+      REASON="after the agent exited the pane runs '${cmd:-?}', expected a shell"
+      return 1
+      ;;
+  esac
+  dead=$(pane_dead_flag "$pane")
+  if [ "$dead" != "0" ]; then
+    REASON="the pane is dead (${dead:-?}) after the agent exited"
+    return 1
+  fi
+  if ! tm capture-pane -p -t "$pane" 2>/dev/null | grep -qF "a shell in"; then
+    REASON="the pane did not say it is a shell now"
+    return 1
+  fi
+  return 0
+}
+
+# 24. `qwen-code-tabs shell` makes a terminal tab: a plain shell instead of the
+#     CLI, with the session list beside it, in the directory of the tab it was
+#     opened from.
+test_shell_tab() {
+  local s="${PREFIX}-shelltab" dir="$HOME_T/proj-a" other="$HOME_T/proj-b"
+  local lhome="$WORK/shelltab-home" lxdg="$WORK/shelltab-xdg"
+  local rcfile="$WORK/shelltab.rc" outfile="$WORK/shelltab.out" lscript="$WORK/shelltab.sh"
+  local rc out win newwin w agent cmd panes i=0
+  mkdir -p "$dir" "$other" "$lxdg"
+  new_tab_session "$s" "$dir" 0 sleep 600 || { REASON="could not create test session"; return 1; }
+  win=$NEW_WINDOW
+  cat >"$lscript" <<EOF
+#!/bin/sh
+cd '$other' || exit 1
+env HOME='$lhome' XDG_CONFIG_HOME='$lxdg' SHELL=/bin/sh QWEN_CODE_TABS_SESSION='$s' \\
+  QWEN_CODE_TABS_CLI=/bin/cat QWEN_CODE_TABS_DETACH=1 \\
+  '$LAUNCHER' shell --window '$win' >'$outfile' 2>&1
+echo \$? >'$rcfile'
+EOF
+  tm new-window -d -t "=${PREFIX}-keepalive" -n shelltab-runner -- sh "$lscript" >/dev/null 2>&1 ||
+    { REASON="could not start the launcher in the private tmux server"; return 1; }
+  while [ "$i" -lt 80 ] && [ ! -f "$rcfile" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -f "$rcfile" ] || { REASON="qwen-code-tabs shell did not finish within 8s"; return 1; }
+  rc=$(cat "$rcfile")
+  out=$(cat "$outfile" 2>/dev/null)
+  if [ "$rc" != "0" ]; then
+    REASON="qwen-code-tabs shell exited $rc: $(printf '%s' "$out" | head -1)"
+    return 1
+  fi
+  newwin=''
+  for w in $(tm list-windows -t "=$s" -F '#{window_id}' 2>/dev/null); do
+    [ "$w" = "$win" ] || newwin=$w
+  done
+  if [ -z "$newwin" ]; then
+    REASON="no terminal tab was made (output: $(printf '%s' "$out" | head -1))"
+    return 1
+  fi
+  panes=$(tm list-panes -t "$newwin" -F '#{@qwen_code_tabs_sidebar}|#{pane_width}' 2>/dev/null)
+  if [ "$(printf '%s\n' "$panes" | grep -c '^1|21$')" != "1" ]; then
+    REASON="the terminal tab has no 21-column session list: $(printf '%s' "$panes" | tr '\n' ' ')"
+    return 1
+  fi
+  agent=$(tm list-panes -t "$newwin" -F '#{pane_id}|#{@qwen_code_tabs_sidebar}' 2>/dev/null |
+    awk -F'|' '$2 != "1" {print $1; exit}')
+  if [ -z "$agent" ]; then
+    REASON="the terminal tab has no shell pane"
+    return 1
+  fi
+  cmd=''
+  i=0
+  while [ "$i" -lt 80 ]; do
+    cmd=$(tm display-message -p -t "$agent" '#{pane_current_command}' 2>/dev/null)
+    case $cmd in sh|bash|zsh|-sh|-zsh) break ;; esac
+    sleep 0.1
+    i=$((i + 1))
+  done
+  case $cmd in
+    sh|bash|zsh|-sh|-zsh) ;;
+    *)
+      REASON="the terminal tab runs '${cmd:-?}', expected a shell (the CLI must not start)"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
 run_test "01-bash-n-syntax" test_syntax
 run_test "02-sidebar-static-silent" test_static_silent
 run_test "03-startup-no-clear" test_startup_no_clear
@@ -803,6 +995,10 @@ run_test "17-repaint-not-output" test_repaint_is_not_output
 run_test "18-pipe-in-path" test_pipe_in_path
 run_test "19-new-tab-dir" test_new_tab_dir
 run_test "20-list-gives-focus-back" test_list_gives_focus_back
+run_test "21-title-names-dir" test_title_names_dir
+run_test "22-busy-not-flagged" test_busy_not_flagged
+run_test "23-shell-after-agent-exit" test_shell_after_agent_exit
+run_test "24-shell-tab" test_shell_tab
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"

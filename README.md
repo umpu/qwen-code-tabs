@@ -43,12 +43,18 @@ list process died — is repaired on the next `qwen-code-tabs`, and immediately 
 | `Alt+1` … `Alt+9` | switch to a session tab |
 | `Ctrl+t` | new tab in the current tab's directory (fresh session) |
 | `Ctrl+w` | close the current tab |
+| `Ctrl+g` | plain terminal tab in the current tab's directory |
 | `Alt+arrows` | switch panes inside a tab, never into the list |
 
-`Ctrl+t` and `Ctrl+w` are control characters and `Alt+1`…`Alt+9` are digits, so
-both work in any keyboard layout. A letter under `Alt` does not: in a non-Latin
-layout it arrives as a multi-byte character, and tmux matches only single-byte
-Meta keys — that is why the letter shortcuts use `Ctrl`.
+`Ctrl+t`, `Ctrl+g` and `Ctrl+w` are control characters and `Alt+1`…`Alt+9` are
+digits, so both work in any keyboard layout. A letter under `Alt` does not: in a
+non-Latin layout it arrives as a multi-byte character, and tmux matches only
+single-byte Meta keys — that is why the letter shortcuts use `Ctrl`.
+
+Quitting the agent does not close the tab: the pane turns into a shell in the
+same directory, so any other command can be typed where the agent stood — start
+it again, run a script, or look around. The tab stays until you exit that shell
+too, or press `Ctrl+w`. `Ctrl+g` opens such a terminal tab straight away.
 
 The list on the left is display only: it never takes the cursor, and nothing
 typed reaches it — neither with the mouse nor with `Alt+arrows`. A click does
@@ -58,13 +64,21 @@ on the tab and never on the list. It also shows what each tab is doing:
 
 | Mark | Meaning |
 | --- | --- |
-| `●` yellow | the agent printed something after you last looked at it |
-| `✖` red | the agent exited; the tab stays until `Ctrl+w` closes it |
+| `●` yellow | the agent finished its turn and waits for you |
+| `✖` red | the tab ended (the agent and then its shell exited); `Ctrl+w` closes it |
 
-A tab is flagged once its text has stopped changing for `QWEN_CODE_TABS_IDLE`
-seconds (5 by default), so a working agent is not marked. Only the text on
-screen counts: an agent that keeps repainting its own status line adds nothing
-to read and is not flagged. The mark clears as soon as you switch to that tab.
+A tab is flagged only when nothing is happening: the text on screen has stopped
+changing for `QWEN_CODE_TABS_IDLE` seconds (5 by default) **and** the agent does
+not show its spinner. A CLI waiting for the model, and one whose turn runs on
+subagents, repaints nothing for minutes — the spinner in its terminal title is
+what tells it apart from an agent that waits for you. The mark clears as soon as
+you switch to that tab.
+
+The tab name and the directory under it follow the directory the agent works
+in, not the one its process started in: `/cd` inside the CLI moves the agent, and
+the CLI prints its directory into the terminal title. A name from a title is
+used only when a directory of that name really sits next to the pane's own — a
+title of another shape changes nothing.
 
 <details>
 <summary>Configuration</summary>
@@ -120,8 +134,8 @@ the message names the known CLIs that are installed.
 - Every later tab (`qwen-code-tabs new`, `Ctrl+t`) starts fresh, so the same conversation
   never shows up twice.
 - The list shows tmux windows, so it stays correct when you close a tab with
-  `Ctrl+w`; a tab whose agent exited keeps its last screen with `✖` until you
-  close it.
+  `Ctrl+w`. A tab whose agent exited turns into a shell and stays; when that
+  shell exits too, the tab keeps its last screen with `✖` until you close it.
 - The list and the tab name follow the directory the agent works in, so a `/cd`
   inside the CLI shows up in both.
 - The list keeps its width when the terminal resizes: tmux scales panes
@@ -174,14 +188,16 @@ wc -c </tmp/sidebar.out      # 0
 ./tests/run.sh
 ```
 
-Thirteen checks against a private tmux socket — your own sessions are never
+Twenty-four checks against a private tmux socket — your own sessions are never
 addressed: shell syntax, the list writes nothing while nothing changes, no
 full-screen clear, the frame contents and the active-tab highlight, the width
 being restored after a resize, a redraw on a tab switch, hidden tabs staying
-silent, the `✖` and `●` marks, `qwen-code-tabs new` in an isolated `HOME`, the key
-bindings the shipped tmux config defines, `install.sh` in an isolated
-`PREFIX`/`HOME` (twice, to prove it stays idempotent), and `qwen-code-tabs reload`
-restarting the running lists in place.
+silent, the `✖` and `●` marks, an agent whose title carries a spinner staying
+unmarked, the tab taking its name from the title, a shell taking the pane over
+when the agent exits, `qwen-code-tabs new` and `qwen-code-tabs shell` in an
+isolated `HOME`, the key bindings the shipped tmux config defines, `install.sh`
+in an isolated `PREFIX`/`HOME` (twice, to prove it stays idempotent), and
+`qwen-code-tabs reload` restarting the running lists in place.
 
 </details>
 
