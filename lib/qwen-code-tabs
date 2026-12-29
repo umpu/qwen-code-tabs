@@ -5,6 +5,7 @@
 #
 #   qwen-code-tabs [dir]        open the directory, resuming its last session
 #   qwen-code-tabs new [dir]    start a fresh session tab
+#   qwen-code-tabs shell [dir]  a plain terminal tab: no agent, just your shell
 #   qwen-code-tabs ls           list sessions
 #   qwen-code-tabs kill         close all sessions
 #   qwen-code-tabs info         show the resolved CLI, resume args and config path
@@ -38,10 +39,12 @@ DETACH="${QWEN_CODE_TABS_DETACH:-0}"
 SIDEBAR_WIDTH="${QWEN_CODE_TABS_SIDEBAR_WIDTH:-21}"
 IDLE="${QWEN_CODE_TABS_IDLE:-5}"
 SIDEBAR_CMD="${QWEN_CODE_TABS_SIDEBAR_CMD:-$SCRIPT_DIR/qwen-code-tabs-sidebar}"
+RUN_CMD="${QWEN_CODE_TABS_RUN_CMD:-$SCRIPT_DIR/qwen-code-tabs-run}"
 
 command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
 command -v tmux >/dev/null 2>&1 || { echo "tmux not found: brew install tmux" >&2; exit 1; }
 command -v "$SIDEBAR_CMD" >/dev/null 2>&1 || { echo "$SIDEBAR_CMD not found" >&2; exit 1; }
+command -v "$RUN_CMD" >/dev/null 2>&1 || { echo "$RUN_CMD not found" >&2; exit 1; }
 
 read -r -a CLI_CMD <<<"$CLI"
 START_CMD=()
@@ -95,31 +98,39 @@ window_agent_dir() {
 
 # A tab is the agent pane on the right and the session list on the left.
 # resume=1 adds the resume arguments (first launch only, never for a new tab).
+# kind=shell makes a plain terminal tab: no agent, just the shell you configured.
 new_tab() {
-  local dir=$1 resume=${2:-0} name agent_pane sidebar_pane win arg sub skip before w
+  local dir=$1 resume=${2:-0} kind=${3:-agent} name agent_pane sidebar_pane win arg sub skip before w
   local -a agent_cmd=()
-  # A CLI that is not on PATH would open a tab whose agent dies at once: say so
-  # here, before any window is made.
-  if ! command -v "${CLI_CMD[0]}" >/dev/null 2>&1; then
-    echo "qwen-code-tabs: CLI not found: ${CLI_CMD[0]}" >&2
-    for arg in qwen claude codex b24-cowork-code-cli; do
-      if [ "$arg" != "${CLI_CMD[0]}" ] && command -v "$arg" >/dev/null 2>&1; then
-        echo "qwen-code-tabs: found in PATH: $arg" >&2
-      fi
+  if [ "$kind" = "shell" ]; then
+    agent_cmd=("${SHELL:-/bin/sh}")
+  else
+    # A CLI that is not on PATH would open a tab whose agent dies at once: say
+    # so here, before any window is made.
+    if ! command -v "${CLI_CMD[0]}" >/dev/null 2>&1; then
+      echo "qwen-code-tabs: CLI not found: ${CLI_CMD[0]}" >&2
+      for arg in qwen claude codex b24-cowork-code-cli; do
+        if [ "$arg" != "${CLI_CMD[0]}" ] && command -v "$arg" >/dev/null 2>&1; then
+          echo "qwen-code-tabs: found in PATH: $arg" >&2
+        fi
+      done
+      echo "qwen-code-tabs: set QWEN_CODE_TABS_CLI and QWEN_CODE_TABS_START_ARGS in $CONFIG_FILE (qwen-code-tabs config)" >&2
+      exit 1
+    fi
+    # Drop resume arguments inherited through the environment, so they are
+    # added exactly once and only when requested.
+    for arg in "${CLI_CMD[@]}"; do
+      skip=0
+      for sub in ${START_CMD[@]+"${START_CMD[@]}"}; do
+        [ "$arg" = "$sub" ] && skip=1
+      done
+      [ "$skip" = "1" ] || agent_cmd+=("$arg")
     done
-    echo "qwen-code-tabs: set QWEN_CODE_TABS_CLI and QWEN_CODE_TABS_START_ARGS in $CONFIG_FILE (qwen-code-tabs config)" >&2
-    exit 1
+    [ "$resume" = "1" ] && agent_cmd+=(${START_CMD[@]+"${START_CMD[@]}"})
+    # The agent runs under the runner, which hands the pane to a shell when the
+    # agent exits: quitting must not cost you the tab.
+    agent_cmd=("$RUN_CMD" ${agent_cmd[@]+"${agent_cmd[@]}"})
   fi
-  # Drop resume arguments inherited through the environment, so they are added
-  # exactly once and only when requested.
-  for arg in "${CLI_CMD[@]}"; do
-    skip=0
-    for sub in ${START_CMD[@]+"${START_CMD[@]}"}; do
-      [ "$arg" = "$sub" ] && skip=1
-    done
-    [ "$skip" = "1" ] || agent_cmd+=("$arg")
-  done
-  [ "$resume" = "1" ] && agent_cmd+=(${START_CMD[@]+"${START_CMD[@]}"})
 
   name=$(basename "$dir")
   # The tab is the window that was not there before. The ids `-P` prints are no
@@ -249,7 +260,7 @@ reload_sidebars() {
 
 case "$cmd" in
   -h|--help|help)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
   info|where)
@@ -290,7 +301,9 @@ case "$cmd" in
     fi
     exit 0
     ;;
-  new)
+  new|shell)
+    kind=agent
+    [ "$cmd" = "shell" ] && kind=shell
     shift
     win=''
     dir=''
@@ -314,7 +327,7 @@ case "$cmd" in
     fi
     [ -n "$dir" ] || dir=$PWD
     dir=$(cd "$dir" && pwd)
-    new_tab "$dir" 0
+    new_tab "$dir" 0 "$kind"
     attach
     exit 0
     ;;

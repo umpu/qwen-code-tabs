@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# qwen-code-tabs-run — runs one agent CLI and, when it exits, leaves a shell in
+# the same pane and the same directory.
+#
+#   qwen-code-tabs-run <command> [args...]
+#
+# A tab is a terminal first: quitting the agent must not cost you the tab. Exit
+# the agent and the pane becomes an ordinary shell — run any other command
+# there, or start the agent again; the tab stays until you exit that shell or
+# press Ctrl+w.
+set -uo pipefail
+
+status=0
+if [ "$#" -gt 0 ]; then
+  "$@"
+  status=$?
+fi
+
+# Printed above the new prompt, so it is clear that the agent is gone and the
+# pane is now a shell.
+printf '\n[qwen-code-tabs] %s exited (%s) — a shell in %s\n' \
+  "${1##*/}" "$status" "$PWD" >&2
+printf '[qwen-code-tabs] Ctrl+w closes the tab\n' >&2
+
+shell=${SHELL:-/bin/sh}
+command -v "$shell" >/dev/null 2>&1 || shell=/bin/sh
+exec "$shell"

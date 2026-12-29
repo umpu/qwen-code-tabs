@@ -31,6 +31,7 @@ mkdir -p "$LIB_DIR" "$BIN_DIR"
 install -m 0755 "$SRC/lib/qwen-code-tabs" "$LIB_DIR/qwen-code-tabs"
 install -m 0755 "$SRC/lib/qwen-code-tabs-sidebar" "$LIB_DIR/qwen-code-tabs-sidebar"
 install -m 0755 "$SRC/lib/qwen-code-tabs-pane" "$LIB_DIR/qwen-code-tabs-pane"
+install -m 0755 "$SRC/lib/qwen-code-tabs-run" "$LIB_DIR/qwen-code-tabs-run"
 install -m 0755 "$SRC/bin/qwen-code-tabs" "$BIN_DIR/qwen-code-tabs"
 install -m 0644 "$SRC/tmux/qwen-code-tabs.conf" "$LIB_DIR/qwen-code-tabs.conf"
 
