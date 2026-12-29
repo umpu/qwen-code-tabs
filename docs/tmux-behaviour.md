@@ -50,7 +50,10 @@ where the list was started.
    process started in, so the title is the better source — and its spinner is
    the only honest "busy" signal, since a CLI waiting for the model burns no
    CPU at all. The title is never trusted blindly: a name is used only when a
-   directory of that name sits next to the pane's own.
+   directory of that name sits next to or inside the pane's own. The CLIs
+   disagree on the separator before the directory — `Qwen Code - app`,
+   `Cowork Code CLI | cowork`, so the name is the last segment after ` - ` or
+   ` | `.
 
 7. **tmux asks the terminal for the alternate screen and for the mouse, and the
    terminal may ignore both.** A client attach was recorded through a pty: it

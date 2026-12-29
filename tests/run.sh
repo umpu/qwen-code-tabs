@@ -814,6 +814,36 @@ test_title_names_dir() {
   return 0
 }
 
+# 25. The Cowork Code CLI title names its directory after ` | `:
+#     `Cowork Code CLI | cowork`, and the directory sits inside the one the pane
+#     started in. Both the separator and that level have to be understood.
+test_cowork_title_names_dir() {
+  local s="${PREFIX}-cowork-title" dir="$HOME_T/proj-a" other="$HOME_T/proj-a/cowork"
+  local agent sidebar win got i=0
+  mkdir -p "$other"
+  new_tab_session "$s" "$dir" 0 /bin/sh || { REASON="could not create test session"; return 1; }
+  agent=$NEW_AGENT
+  sidebar=$NEW_SIDEBAR
+  win=$NEW_WINDOW
+  tm send-keys -t "$agent" 'printf "\033]2;Cowork Code CLI | cowork\007"' Enter 2>/dev/null
+  got=''
+  while [ "$i" -lt 80 ]; do
+    got=$(tm display-message -p -t "$win" '#{window_name}' 2>/dev/null)
+    [ "$got" = "cowork" ] && break
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ "$got" != "cowork" ]; then
+    REASON="the tab is named '${got:-?}' after its title said 'Cowork Code CLI | cowork'"
+    return 1
+  fi
+  if ! wait_pane_text "$sidebar" "cowork" 60; then
+    REASON="the list does not show the directory the Cowork title named"
+    return 1
+  fi
+  return 0
+}
+
 # 22. A busy agent is not flagged. A turn spent on subagents repaints nothing
 #     for minutes, and the old rule — silence plus a changed screen — marked it
 #     as waiting for you. The spinner a CLI puts in its terminal title is what
@@ -999,6 +1029,7 @@ run_test "21-title-names-dir" test_title_names_dir
 run_test "22-busy-not-flagged" test_busy_not_flagged
 run_test "23-shell-after-agent-exit" test_shell_after_agent_exit
 run_test "24-shell-tab" test_shell_tab
+run_test "25-cowork-title-names-dir" test_cowork_title_names_dir
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"
