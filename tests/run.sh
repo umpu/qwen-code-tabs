@@ -432,7 +432,7 @@ test_install() {
   printf '%s\n' '# my own settings' 'set -g history-limit 1000' >"$conf"
 
   if ! out=$(HOME="$ihome" XDG_CONFIG_HOME="$ixdg" PREFIX="$iprefix" PATH="$bin:$PATH" \
-      sh "$sh" 2>&1); then
+      bash "$sh" 2>&1); then
     REASON="install.sh failed: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
     return 1
   fi
@@ -472,7 +472,7 @@ test_install() {
 
   # Second run: keeps everything and does not duplicate the block.
   if ! HOME="$ihome" XDG_CONFIG_HOME="$ixdg" PREFIX="$iprefix" PATH="$bin:$PATH" \
-      sh "$sh" >/dev/null 2>&1; then
+      bash "$sh" >/dev/null 2>&1; then
     REASON="the second install.sh run failed"
     return 1
   fi

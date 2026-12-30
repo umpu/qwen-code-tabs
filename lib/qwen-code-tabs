@@ -38,6 +38,9 @@ fi
 DETACH="${QWEN_CODE_TABS_DETACH:-0}"
 SIDEBAR_WIDTH="${QWEN_CODE_TABS_SIDEBAR_WIDTH:-21}"
 IDLE="${QWEN_CODE_TABS_IDLE:-5}"
+case $IDLE in
+  ''|*[!0-9]*) IDLE=5 ;;
+esac
 SIDEBAR_CMD="${QWEN_CODE_TABS_SIDEBAR_CMD:-$SCRIPT_DIR/qwen-code-tabs-sidebar}"
 RUN_CMD="${QWEN_CODE_TABS_RUN_CMD:-$SCRIPT_DIR/qwen-code-tabs-run}"
 
@@ -47,6 +50,10 @@ command -v "$SIDEBAR_CMD" >/dev/null 2>&1 || { echo "$SIDEBAR_CMD not found" >&2
 command -v "$RUN_CMD" >/dev/null 2>&1 || { echo "$RUN_CMD not found" >&2; exit 1; }
 
 read -r -a CLI_CMD <<<"$CLI"
+if [ "${#CLI_CMD[@]}" -eq 0 ]; then
+  echo "qwen-code-tabs: QWEN_CODE_TABS_CLI is empty" >&2
+  exit 1
+fi
 START_CMD=()
 if [ -n "$START_ARGS" ]; then
   read -r -a START_CMD <<<"$START_ARGS"
@@ -133,6 +140,14 @@ new_tab() {
   fi
 
   name=$(basename "$dir")
+  # tmux expands #(...) and other # formats in window names; double every #
+  # so a directory named "#(command)" is a name, never a command. In names,
+  # `##` is displayed as a single `#`.
+  name=${name//#/##}
+  # The -c argument is expanded as a format too: a directory whose name holds
+  # `#(command)` would run it when the window is created. Double the # there
+  # (tmux turns ## back into a literal #).
+  local dir_esc=${dir//#/##}
   # The tab is the window that was not there before. The ids `-P` prints are no
   # use here: tmux expands them in the caller's context, and a background
   # run-shell job sees the client's window, so Ctrl+t split the pane of the tab
@@ -146,10 +161,10 @@ new_tab() {
     # lags behind the clients when two are attached: tmux then tried an index
     # that was already taken and Ctrl+t created nothing at all — "create window
     # failed: index 2 in use".
-    tmux new-window -a -t "=$SESSION:${last:-1}" -c "$dir" -n "$name" \
+    tmux new-window -a -t "=$SESSION:${last:-1}" -c "$dir_esc" -n "$name" \
       -- ${agent_cmd[@]+"${agent_cmd[@]}"} >/dev/null 2>&1 || true
   else
-    tmux new-session -d -s "$SESSION" -c "$dir" -n "$name" \
+    tmux new-session -d -s "$SESSION" -c "$dir_esc" -n "$name" \
       -- ${agent_cmd[@]+"${agent_cmd[@]}"} >/dev/null 2>&1 || true
   fi
   win=''
@@ -173,7 +188,7 @@ new_tab() {
   # Keep a tab whose agent exited on screen, so the list can show it as ended
   # (✖) instead of it vanishing; Ctrl+w closes it.
   tmux set-option -w -t "$win" remain-on-exit on
-  sidebar_pane=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$agent_pane" -c "$dir" \
+  sidebar_pane=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$agent_pane" -c "$dir_esc" \
     -e "QWEN_CODE_TABS_SESSION=$SESSION" -e "QWEN_CODE_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
     -e "QWEN_CODE_TABS_IDLE=$IDLE" \
     -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD")
@@ -189,22 +204,42 @@ new_tab() {
 # whose list process died keeps a dead pane. Give every tab a list again, so the
 # layout is the same however the tab came to be.
 ensure_sidebar() {
-  local win=$1 dir last pane sidebar
-  if tmux list-panes -t "$win" -F '#{@qwen_code_tabs_sidebar}' 2>/dev/null | grep -qx 1; then
+  local win=$1 dir last pane sidebar dead_sb
+  # A list counts only while its pane is alive: a dead sidebar pane
+  # (pane_dead=1) still carries @qwen_code_tabs_sidebar=1, but nothing draws
+  # the frame, so repair must replace it instead of trusting the flag.
+  if tmux list-panes -t "$win" -F '#{@qwen_code_tabs_sidebar}|#{pane_dead}' 2>/dev/null | grep -qx '1|0'; then
     return 0
   fi
-  dir=$(tmux display-message -p -t "$win" '#{pane_current_path}' 2>/dev/null) || dir=''
-  [ -n "$dir" ] && [ -d "$dir" ] || dir=$HOME
-  # Split the rightmost live pane, then hand the cursor back to it.
+  # Split the rightmost live pane, then hand the cursor back to it. Keep the
+  # first dead sidebar we meet, in case the tab lost its list process.
   last=''
+  dead_sb=''
   while read -r pane; do
     [ -n "$pane" ] || continue
-    if tmux display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null | grep -qx 1; then
+    state=$(tmux display-message -p -t "$pane" '#{@qwen_code_tabs_sidebar}|#{pane_dead}' 2>/dev/null) || continue
+    if [ "$state" = "1|1" ]; then
+      [ -n "$dead_sb" ] || dead_sb=$pane
       continue
     fi
+    [ "$state" = "0|1" ] && continue
     last=$pane
   done < <(tmux list-panes -t "$win" -F '#{pane_id}' 2>/dev/null)
   [ -n "$last" ] || return 0
+  dir=$(tmux display-message -p -t "$last" '#{pane_current_path}' 2>/dev/null) || dir=''
+  [ -n "$dir" ] && [ -d "$dir" ] || dir=$HOME
+  dir=${dir//#/##}
+  if [ -n "$dead_sb" ]; then
+    # The list process died, and its pane is still there: respawn the list in
+    # place so the tab keeps its layout instead of gaining another sidebar.
+    tmux respawn-pane -k -t "$dead_sb" -c "$dir" \
+      -e "QWEN_CODE_TABS_SESSION=$SESSION" -e "QWEN_CODE_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
+      -e "QWEN_CODE_TABS_IDLE=$IDLE" \
+      -- sh -c 'exec "$0" </dev/null' "$SIDEBAR_CMD" 2>/dev/null || true
+    tmux select-pane -t "$last" 2>/dev/null || true
+    tmux select-pane -d -t "$dead_sb" 2>/dev/null || true
+    return 0
+  fi
   sidebar=$(tmux split-window -hb -P -F '#{pane_id}' -l "$SIDEBAR_WIDTH" -t "$last" -c "$dir" \
     -e "QWEN_CODE_TABS_SESSION=$SESSION" -e "QWEN_CODE_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
     -e "QWEN_CODE_TABS_IDLE=$IDLE" \
@@ -225,7 +260,7 @@ ensure_sidebars() {
   done_wins=' '
   while IFS='|' read -r win sb dead; do
     [ -n "$win" ] || continue
-    [ "$sb" = "1" ] && done_wins="$done_wins$win "
+    [ "$sb" = "1" ] && [ "$dead" = "0" ] && done_wins="$done_wins$win "
   done <<<"$rows"
   while IFS='|' read -r win sb dead; do
     [ -n "$win" ] || continue
@@ -251,6 +286,7 @@ reload_sidebars() {
     [ -n "$pane" ] || continue
     dir=$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null) || dir=''
     [ -n "$dir" ] && [ -d "$dir" ] || dir=$HOME
+    dir=${dir//#/##}
     tmux respawn-pane -k -t "$pane" -c "$dir" \
       -e "QWEN_CODE_TABS_SESSION=$SESSION" -e "QWEN_CODE_TABS_SIDEBAR_WIDTH=$SIDEBAR_WIDTH" \
       -e "QWEN_CODE_TABS_IDLE=$IDLE" \
@@ -323,7 +359,11 @@ case "$cmd" in
       esac
     done
     if [ -z "$dir" ]; then
-      dir=$(window_agent_dir "$win") || dir=''
+      # Outside tmux there is no client window to ask; the directory the
+      # command was run in is the right one.
+      if [ -n "$win" ] || [ -n "${TMUX:-}" ]; then
+        dir=$(window_agent_dir "$win") || dir=''
+      fi
     fi
     [ -n "$dir" ] || dir=$PWD
     dir=$(cd "$dir" && pwd)

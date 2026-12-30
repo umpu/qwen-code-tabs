@@ -3,9 +3,24 @@
 # Display only: switching is Alt+1..9 or Ctrl+b n/p.
 set -uo pipefail
 
+# Title parsing below uses [[:alnum:]] to tell a spinner from a directory name.
+# Under a non-UTF-8 locale every non-ASCII letter is treated as decoration,
+# which breaks non-Latin project names. Pick a UTF-8 locale when one exists.
+if ! locale charmap 2>/dev/null | grep -qi 'utf-8'; then
+  for loc in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+    if LC_ALL=$loc locale charmap 2>/dev/null | grep -qi 'utf-8'; then
+      export LC_ALL=$loc
+      break
+    fi
+  done
+fi
+
 SESSION="${QWEN_CODE_TABS_SESSION:-qwen-code-tabs}"
 TARGET_WIDTH="${QWEN_CODE_TABS_SIDEBAR_WIDTH:-21}"
 IDLE="${QWEN_CODE_TABS_IDLE:-5}"
+case $IDLE in
+  ''|*[!0-9]*) IDLE=5 ;;
+esac
 SELF_PANE="${TMUX_PANE:-}"
 command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$PATH"
 command -v tmux >/dev/null 2>&1 || exit 0
@@ -56,20 +71,26 @@ process_path() {
     pid=$kids
   done
   if path=$(cache_get "$pid"); then printf '%s\n' "$path"; return 0; fi
-  path=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+  if command -v lsof >/dev/null 2>&1; then
+    path=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+  elif [ -d "/proc/$pid/cwd" ]; then
+    path=$(readlink "/proc/$pid/cwd" 2>/dev/null)
+  else
+    path=''
+  fi
   [ -n "$path" ] && cache_put "$pid" "$path"
   printf '%s\n' "$path"
 }
 
 # Everything the list shows comes from one call: every pane of the session with
-# its window's state. The fields are separated by a unit separator, not by a
-# character one of them can hold: the signature of a pane is the tail of its
-# agent's screen, and an agent that prints "Enter: Выбор | Esc: Отмена" would
-# shift every field after it — the number of the last change landing in a text
-# column and the text in a number.
+# its window's state. The fields are separated by "|", which tmux does not
+# escape on output, and each value is wrapped in #{q:...}: tmux then escapes
+# every "|", "\" and control byte in the value itself (a real US becomes
+# \037, a literal \037 becomes \\037), so the separator is the only unescaped
+# "|" in the line and no value can shift a field.
 SEP=$'\037'
 session_panes() {
-  tmux list-panes -s -t "=$SESSION" -F "#{window_index}${SEP}#{window_active}${SEP}#{window_name}${SEP}#{window_id}${SEP}#{pane_id}${SEP}#{@qwen_code_tabs_sidebar}${SEP}#{pane_pid}${SEP}#{pane_dead}${SEP}#{pane_current_path}${SEP}#{pane_width}${SEP}#{pane_height}${SEP}#{@qwen_code_tabs_seen}${SEP}#{@qwen_code_tabs_sig}${SEP}#{@qwen_code_tabs_changed}${SEP}#{pane_active}${SEP}#{pane_title}" 2>/dev/null
+  tmux list-panes -s -t "=$SESSION" -F "#{q:window_index}|#{q:window_active}|#{q:window_name}|#{q:window_id}|#{q:pane_id}|#{q:@qwen_code_tabs_sidebar}|#{q:pane_pid}|#{q:pane_dead}|#{q:pane_current_path}|#{q:pane_width}|#{q:pane_height}|#{q:@qwen_code_tabs_seen}|#{q:@qwen_code_tabs_sig}|#{q:@qwen_code_tabs_changed}|#{q:pane_active}|#{q:pane_title}" 2>/dev/null
 }
 
 # What the agent's own title says. Many CLIs keep a logical working directory
@@ -140,21 +161,61 @@ prev=()
 # directory changes, not on every tick.
 seen_cwd=()
 seen_path=()
+seen_cwd_at=()
 # The directory the pane title named last time: a `/cd` is resolved against it
 # as well, so moving to a sibling of the previous place still lands.
 seen_title_dir=()
 # The height the last frame was painted at.
 last_height=''
-# Set once the first frame has taken its baseline.
-booted=''
-
 while :; do
   # One call per tick, whatever the number of tabs.
   rows=$(session_panes) || exit 0
-  # tmux escapes control characters in its output, so the separator arrives as
-  # the literal text \037; without decoding, every row is one field and no tab
-  # is ever listed.
-  rows=${rows//\\037/$SEP}
+  # Split on unescaped "|" and decode each field's #{q:...} escapes: \NNN is
+  # an octal byte, \X is the literal X. Decoded newlines and US bytes are kept
+  # as \012 / \037 so they cannot split a row or a field.
+  rows=$(printf '%s\n' "$rows" | awk -v sep="$SEP" '
+    function dec(s,   i, n, c, d, oct, out) {
+      out = ""
+      n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" && i < n) {
+          d = substr(s, i + 1, 1)
+          if (d >= "0" && d <= "7" && i + 2 <= n) {
+            oct = substr(s, i + 1, 3)
+            c = sprintf("%c", (substr(oct, 1, 1) + 0) * 64 + (substr(oct, 2, 1) + 0) * 8 + (substr(oct, 3, 1) + 0))
+            i += 3
+          } else {
+            c = d
+            i++
+          }
+        }
+        if (c == "\n") c = "\\012"
+        else if (c == sep) c = "\\037"
+        out = out c
+      }
+      return out
+    }
+    {
+      line = ""
+      field = ""
+      nf = 0
+      n = length($0)
+      for (i = 1; i <= n; i++) {
+        c = substr($0, i, 1)
+        if (c == "\\" && i < n) {
+          field = field c substr($0, i + 1, 1)
+          i++
+        } else if (c == "|") {
+          line = line (nf++ ? sep : "") dec(field)
+          field = ""
+        } else {
+          field = field c
+        }
+      }
+      line = line (nf++ ? sep : "") dec(field)
+      print line
+    }')
   [ -n "$rows" ] || exit 0
   if [ -n "${EPOCHSECONDS-}" ]; then now=$EPOCHSECONDS; else now=$(date +%s); fi
 
@@ -197,20 +258,6 @@ while :; do
         tmux select-pane -d -t "$SELF_PANE" 2>/dev/null || true
       fi
     fi
-  fi
-
-  # A list that has just started (a new tab, a reload) takes what is on the
-  # screens now as its baseline: a restart redraws every tab, and the marks of
-  # the previous run would flag tabs whose agents have not printed a word.
-  if [ -z "$booted" ] && { [ -z "$SELF_PANE" ] || [ "$self_active" = "1" ]; }; then
-    booted=1
-    while IFS=$SEP read -r idx active name wid pane sb pid dead cwd width h seen sig changed pa title; do
-      [ "$sb" = "1" ] && continue
-      [ -n "$pane" ] || continue
-      tmux set-option -w -t "$wid" @qwen_code_tabs_seen "$now" 2>/dev/null
-      tmux set-option -wu -t "$wid" @qwen_code_tabs_sig 2>/dev/null
-      tmux set-option -wu -t "$wid" @qwen_code_tabs_changed 2>/dev/null
-    done <<<"$rows"
   fi
 
   frame=''
@@ -278,11 +325,13 @@ while :; do
     # the real one is resolved with lsof — but only when the reported directory
     # changed, not on every tick.
     key=${pane#%}
-    if [ "$cwd" != "${seen_cwd[key]-}" ]; then
+    last_check=${seen_cwd_at[key]-0}
+    if [ "$cwd" != "${seen_cwd[key]-}" ] || [ $((now - last_check)) -ge "$IDLE" ]; then
       path=$(process_path "$pid")
       [ -n "$path" ] && [ -d "$path" ] || path=$cwd
       seen_cwd[key]=$cwd
       seen_path[key]=$path
+      seen_cwd_at[key]=$now
     else
       path=${seen_path[key]-$cwd}
     fi
@@ -295,6 +344,7 @@ while :; do
     if [ -n "$title" ] && parts=$(title_parts "$title"); then
       decor=${parts%%$'\t'*}
       tname=${parts#*$'\t'}
+      [ -n "$decor" ] && busy=1
       named=''
       # Look beside the pane's own directory and beside the one the title named
       # last time: `/cd` to a sibling of the previous place resolves too.
@@ -306,13 +356,12 @@ while :; do
       if [ -n "$named" ]; then
         path=$named
         seen_title_dir[key]=$named
-        [ -n "$decor" ] && busy=1
       fi
     fi
 
     base=${path##*/}
     if [ -n "$base" ] && [ "$base" != "$name" ]; then
-      tmux rename-window -t "$wid" -- "$base" 2>/dev/null && name=$base
+      tmux rename-window -t "$wid" -- "${base//#/##}" 2>/dev/null && name=$base
     fi
 
     if [ "$dead" = "1" ]; then
@@ -327,7 +376,7 @@ while :; do
     else
       frame+="${mark} ${idx}  ${name}"$'\n'
     fi
-    short="${path/#$HOME/~}"
+    short="${path/#"$HOME"/\~}"
     if [ "${#short}" -gt 15 ]; then short="…${short: -14}"; fi
     frame+="${DIM}     ${short}${RESET}"$'\n'
   done <<<"$rows"

@@ -19,7 +19,7 @@ fi
 # Printed above the new prompt, so it is clear that the agent is gone and the
 # pane is now a shell.
 printf '\n[qwen-code-tabs] %s exited (%s) — a shell in %s\n' \
-  "${1##*/}" "$status" "$PWD" >&2
+  "${1:-unknown}" "$status" "$PWD" >&2
 printf '[qwen-code-tabs] Ctrl+w closes the tab\n' >&2
 
 shell=${SHELL:-/bin/sh}
