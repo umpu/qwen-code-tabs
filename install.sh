@@ -21,9 +21,16 @@ command -v tmux >/dev/null 2>&1 || echo "warning: tmux not found — install it 
 # and window_activity: tmux 3.2 is the oldest release with all three.
 if command -v tmux >/dev/null 2>&1; then
   tv=$(tmux -V 2>/dev/null | awk '{print $2}')
-  case $tv in
-    '' | 3.[2-9]* | 3.[1-9][0-9]* | [4-9].*) ;;
-    *) echo "warning: tmux $tv is older than 3.2 — update it: brew install tmux" ;;
+  major=${tv%%.*}
+  minor=${tv#*.}
+  minor=${minor%%[!0-9]*}
+  case $major in
+    ''|*[!0-9]*) echo "warning: could not read tmux version ('${tv:-unknown}')" ;;
+    *)
+      if [ "$major" -lt 3 ] || { [ "$major" -eq 3 ] && [ "${minor:-0}" -lt 2 ]; }; then
+        echo "warning: tmux $tv is older than 3.2 — update it: brew install tmux"
+      fi
+      ;;
   esac
 fi
 
@@ -32,8 +39,18 @@ install -m 0755 "$SRC/lib/qwen-code-tabs" "$LIB_DIR/qwen-code-tabs"
 install -m 0755 "$SRC/lib/qwen-code-tabs-sidebar" "$LIB_DIR/qwen-code-tabs-sidebar"
 install -m 0755 "$SRC/lib/qwen-code-tabs-pane" "$LIB_DIR/qwen-code-tabs-pane"
 install -m 0755 "$SRC/lib/qwen-code-tabs-run" "$LIB_DIR/qwen-code-tabs-run"
-install -m 0755 "$SRC/bin/qwen-code-tabs" "$BIN_DIR/qwen-code-tabs"
-install -m 0644 "$SRC/tmux/qwen-code-tabs.conf" "$LIB_DIR/qwen-code-tabs.conf"
+
+# The installed launcher and tmux config point at the library where it was
+# actually installed (PREFIX may differ from ~/.local), and every path is
+# quoted so a HOME or PREFIX with spaces still produces working bindings.
+sed "s|^QWEN_CODE_TABS_LIB=.*|QWEN_CODE_TABS_LIB=\"\${QWEN_CODE_TABS_LIB:-$LIB_DIR}\"|" \
+  "$SRC/bin/qwen-code-tabs" >"$BIN_DIR/qwen-code-tabs"
+chmod 0755 "$BIN_DIR/qwen-code-tabs"
+
+conf_esc=$(printf '%s' "$LIB_DIR" | sed 's/[\\&|]/\\&/g')
+sed "s|\$HOME/.local/lib/qwen-code-tabs|$conf_esc|g" \
+  "$SRC/tmux/qwen-code-tabs.conf" >"$LIB_DIR/qwen-code-tabs.conf"
+chmod 0644 "$LIB_DIR/qwen-code-tabs.conf"
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/qwen-code-tabs"
 CONFIG_FILE="$CONFIG_DIR/config"
