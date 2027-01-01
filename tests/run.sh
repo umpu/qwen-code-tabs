@@ -1005,6 +1005,87 @@ EOF
   return 0
 }
 
+# 26. The list leaves no stale frames behind: after a start, a resize down and
+#     up, a reload and a trip to the background and back the visible screen
+#     holds exactly one 'Sessions' block, the scrollback holds no copy of it,
+#     and the pane's history is empty.
+test_no_stale_frames() {
+  local s="${PREFIX}-stale" dir="$HOME_T/proj-a" win1 win2 sidebar1 sidebar2
+  local rcfile rscript runner i vis hist hist_tail
+  new_tab_session "$s" "$dir" 0 sleep 600 || { REASON="could not create test session"; return 1; }
+  win1=$NEW_WINDOW
+  sidebar1=$NEW_SIDEBAR
+  add_tab_window "$s" "$dir" 0 sleep 600 || { REASON="could not add a second tab"; return 1; }
+  win2=$NEW_WINDOW
+  sidebar2=$NEW_SIDEBAR
+  tm select-window -t "$win1" 2>/dev/null || { REASON="could not select the first tab"; return 1; }
+  if ! wait_pane_text "$sidebar1" "Sessions" 100; then
+    REASON="sidebar did not paint an initial frame within 10s"
+    return 1
+  fi
+
+  check_one_frame() { # pane label
+    local pane=$1 label=$2 vis hist
+    # Give the list a tick to react to whatever the scenario just did.
+    sleep 1.5
+    vis=$(tm capture-pane -p -t "$pane" 2>/dev/null | grep -c 'Sessions' | tr -d ' ')
+    if [ "$vis" != "1" ]; then
+      REASON="$label: visible screen holds $vis 'Sessions' blocks, expected 1"
+      return 1
+    fi
+    hist=$(tm capture-pane -p -S -100 -t "$pane" 2>/dev/null | grep -c 'Sessions' | tr -d ' ')
+    if [ "$hist" != "1" ]; then
+      REASON="$label: capture -S -100 holds $hist 'Sessions' blocks, expected 1"
+      return 1
+    fi
+    hist=$(tm display-message -p -t "$pane" '#{history_size}' 2>/dev/null | tr -d ' ')
+    if [ "$hist" != "0" ]; then
+      REASON="$label: history_size is '${hist:-?}', expected 0"
+      return 1
+    fi
+    return 0
+  }
+
+  check_one_frame "$sidebar1" "after start" || return 1
+
+  # Resize down, then back up: the pane is cleared and repainted once.
+  tm resize-window -t "$win1" -x 60 -y 16 2>/dev/null || { REASON="could not shrink the window"; return 1; }
+  check_one_frame "$sidebar1" "after shrinking the window" || return 1
+  tm resize-window -t "$win1" -x 80 -y 54 2>/dev/null || { REASON="could not grow the window"; return 1; }
+  check_one_frame "$sidebar1" "after growing the window" || return 1
+
+  # Reload respawns the list pane in place: the old frame must not remain.
+  rcfile="$WORK/stale-reload.rc"
+  rscript="$WORK/stale-reload.sh"
+  cat >"$rscript" <<EOF
+#!/bin/sh
+env QWEN_CODE_TABS_SESSION='$s' '$LAUNCHER' reload >/dev/null 2>&1
+echo \$? >'$rcfile'
+EOF
+  runner=$(tm new-window -d -P -F '#{window_id}' -t "=${PREFIX}-keepalive" -n stale-runner -- sh "$rscript" 2>/dev/null)
+  if [ -z "$runner" ]; then
+    REASON="could not start the reload runner in the private tmux server"
+    return 1
+  fi
+  i=0
+  while [ "$i" -lt 80 ] && [ ! -f "$rcfile" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ "$(cat "$rcfile" 2>/dev/null)" != "0" ]; then
+    REASON="qwen-code-tabs reload exited non-zero"
+    return 1
+  fi
+  check_one_frame "$sidebar1" "after reload" || return 1
+
+  # Away to the hidden tab and back: the visible list is reset on return.
+  tm select-window -t "$win2" 2>/dev/null || { REASON="could not switch to the second tab"; return 1; }
+  check_one_frame "$sidebar2" "on the second tab after switching" || return 1
+  tm select-window -t "$win1" 2>/dev/null || { REASON="could not switch back to the first tab"; return 1; }
+  check_one_frame "$sidebar1" "after returning to the first tab" || return 1
+  return 0
+}
+
 run_test "01-bash-n-syntax" test_syntax
 run_test "02-sidebar-static-silent" test_static_silent
 run_test "03-startup-no-clear" test_startup_no_clear
@@ -1030,6 +1111,7 @@ run_test "22-busy-not-flagged" test_busy_not_flagged
 run_test "23-shell-after-agent-exit" test_shell_after_agent_exit
 run_test "24-shell-tab" test_shell_tab
 run_test "25-cowork-title-names-dir" test_cowork_title_names_dir
+run_test "26-no-stale-frames" test_no_stale_frames
 
 echo
 printf 'summary: %d ok, %d FAIL, %d SKIP\n' "$OK" "$FAIL" "$SKIP"

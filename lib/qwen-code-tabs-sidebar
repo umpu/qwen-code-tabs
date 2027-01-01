@@ -167,6 +167,11 @@ seen_cwd_at=()
 seen_title_dir=()
 # The height the last frame was painted at.
 last_height=''
+# Whether this tab was visible on the previous tick. A hidden tab is not
+# redrawn, so coming back to it needs the same reset as a fresh start: the
+# pane may still hold what the previous list printed before a reload, or a
+# frame from another size.
+was_active=''
 while :; do
   # One call per tick, whatever the number of tabs.
   rows=$(session_panes) || exit 0
@@ -385,20 +390,42 @@ while :; do
   # frame and the same lookups every second.
   if [ -n "$SELF_PANE" ]; then
     if [ "$self_active" = "0" ]; then
+      was_active=0
       sleep 1
       continue
     fi
   fi
 
+  # A tab that just came back from the background (or the first tick of a
+  # fresh list, or a resize) paints from scratch: the pane is cleared together
+  # with the scrollback, so neither a stale frame nor the history of frames
+  # printed before a reload stays behind.
+  reactivated=''
+  if [ -n "$SELF_PANE" ] && [ "$self_active" = "1" ] && [ "${was_active-}" = "0" ]; then
+    reactivated=1
+  fi
+  was_active=$self_active
+
   # A client that attaches at another size reflows the pane: the rows painted
   # by the last frame no longer line up, so the whole list is cleared and
   # painted again. The first frame clears too: a restarted list paints over a
   # pane that still holds what the previous one left, errors included.
+  full_clear=''
   if [ -n "$self_height" ] && [ "$self_height" != "${last_height-}" ]; then
+    full_clear=1
+    last_height=$self_height
+  fi
+  [ -n "$reactivated" ] && full_clear=1
+  if [ -n "$full_clear" ]; then
     PREV=''
     prev=()
-    printf '\033[H\033[J'
-    last_height=$self_height
+    # ESC[3J clears the scrollback of terminals that keep one; tmux keeps its
+    # own, so ask tmux too. Never ESC[2J: startup output must not carry a
+    # full-screen clear (tests/run.sh 03 checks it).
+    printf '\033[H\033[J\033[3J'
+    if [ -n "$SELF_PANE" ]; then
+      tmux clear-history -t "$SELF_PANE" 2>/dev/null || true
+    fi
   fi
 
   if [ "$frame" != "$PREV" ]; then
@@ -410,6 +437,14 @@ while :; do
     while IFS= read -r line; do cur[${#cur[@]}]="$line"; done <<<"$body"
     out=''
     nrows=${#cur[@]}
+    # A pane shorter than the list must not be written past its last row:
+    # tmux would scroll the frame into the history.
+    if [ -n "$self_height" ]; then
+      case $self_height in
+        ''|*[!0-9]*) ;;
+        *) [ "$nrows" -gt "$self_height" ] && nrows=$self_height ;;
+      esac
+    fi
     i=0
     while [ "$i" -lt "$nrows" ]; do
       if [ "${cur[i]}" != "${prev[i]-}" ]; then
@@ -417,11 +452,11 @@ while :; do
       fi
       i=$((i + 1))
     done
-    if [ "$nrows" -lt "${#prev[@]}" ]; then
-      out+=$'\033['"$((nrows + 1))"$';1H'$'\033[J'
-    fi
+    # Always clear below the last row of the frame: a shorter list (after a
+    # reload or a tab count change) must not leave the old rows under it.
+    out+=$'\033['"$((nrows + 1))"$';1H'$'\033[J'
     [ -n "$out" ] && printf '%s' "$out"
-    prev=("${cur[@]}")
+    prev=("${cur[@]:0:nrows}")
     PREV=$frame
   fi
   sleep 1
